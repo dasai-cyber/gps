@@ -83,7 +83,10 @@ export default function DashboardPage() {
 
     fetchInitialData();
 
-    // Suscripción en tiempo real a nuevas ubicaciones
+    // Sincronización periódica cada 10s para mantener el estado fresco
+    const syncInterval = setInterval(fetchInitialData, 10000);
+
+    // Suscripción en tiempo real a nuevas ubicaciones, turnos y alertas
     const locationChannel = supabase
       .channel('fleet_telemetry_live')
       .on(
@@ -91,9 +94,11 @@ export default function DashboardPage() {
         { event: 'INSERT', schema: 'public', table: 'locations' },
         (payload) => {
           const newLoc = payload.new;
+          let matched = false;
           setVehicles((prev) =>
             prev.map((v) => {
               if (v.shift_id === newLoc.shift_id) {
+                matched = true;
                 const isMoving = newLoc.speed > 3.0;
                 return {
                   ...v,
@@ -104,12 +109,24 @@ export default function DashboardPage() {
                   accuracy: newLoc.accuracy,
                   battery: newLoc.battery,
                   ultima_ubicacion: newLoc.recorded_at,
+                  shift_activo: true,
                   estado_operativo: isMoving ? 'en_movimiento' : 'detenido',
                 };
               }
               return v;
             })
           );
+          // Si la ubicación pertenece a un nuevo turno no cargado aún, recargar
+          if (!matched) {
+            fetchInitialData();
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'shifts' },
+        () => {
+          fetchInitialData();
         }
       )
       .on(
@@ -122,6 +139,7 @@ export default function DashboardPage() {
       .subscribe();
 
     return () => {
+      clearInterval(syncInterval);
       if (supabase) {
         supabase.removeChannel(locationChannel);
       }

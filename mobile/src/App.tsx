@@ -15,9 +15,9 @@ import {
   Play, 
   Square, 
   Truck, 
-  ShieldAlert,
-  Edit3
+  ShieldAlert
 } from 'lucide-react';
+import logoImg from './assets/logo.png';
 
 const SUPABASE_URL = 'https://leywfiyfluizgkhjxtxl.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_voRcDIR5lq7u9Wv6Sv86-Q_r2lhk8N-';
@@ -75,13 +75,11 @@ export default function App() {
   const [driverId, setDriverId] = useState('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
   const [loginError, setLoginError] = useState('');
 
-  // Estado de Turno y Vehículos
+  // Estado de Turno y Vehículos (Patente fija asignada por sistema)
   const [isShiftActive, setIsShiftActive] = useState(false);
   const [activeShiftId, setActiveShiftId] = useState<string | null>(null);
-  const [selectedPatente, setSelectedPatente] = useState('CJPL-42');
-  const [customPatente, setCustomPatente] = useState('');
-  const [isCustomPatente, setIsCustomPatente] = useState(false);
-  const [vehiculos, setVehiculos] = useState<string[]>(['CJPL-42', 'GKRT-89', 'LXBW-15']);
+  const [selectedPatente, setSelectedPatente] = useState('');
+  const [vehiculoTipo, setVehiculoTipo] = useState('Vehículo de Flota');
 
   // Telemetría & Diagnóstico
   const [gpsAccuracy, setGpsAccuracy] = useState<number>(5.2);
@@ -100,7 +98,7 @@ export default function App() {
   const trackingIntervalRef = useRef<any>(null);
   const lastLocationRef = useRef<{ lat: number; lng: number } | null>(null);
 
-  // Inicialización de red, cola local y vehículos de Supabase
+  // Inicialización de red y cola local
   useEffect(() => {
     Network.getStatus().then((status) => setIsOnline(status.connected));
     Network.addListener('networkStatusChange', (status) => {
@@ -117,17 +115,6 @@ export default function App() {
     // Cargar cola offline existente
     const queue = JSON.parse(localStorage.getItem('offline_gps_queue') || '[]');
     setPendingQueueCount(queue.length);
-
-    // Cargar lista dinámica de vehículos desde Supabase
-    supabase.from('vehicles').select('patente').order('patente').then(({ data }) => {
-      if (data && data.length > 0) {
-        const plates = data.map((v) => v.patente);
-        setVehiculos(plates);
-        if (plates.length > 0 && !selectedPatente) {
-          setSelectedPatente(plates[0]);
-        }
-      }
-    });
   }, []);
 
   // Enviar a Supabase o guardar en cola local
@@ -247,33 +234,65 @@ export default function App() {
 
   const completeUserLogin = async () => {
     try {
-      // Buscar conductor por RUT
-      const { data: d } = await supabase.from('drivers').select('id, nombre').eq('rut', driverRut).maybeSingle();
-      if (d) {
-        setDriverId(d.id);
-        setDriverName(d.nombre);
+      const clean = driverRut.replace(/[^0-9kK]/g, '').toUpperCase();
+      const dv = clean.slice(-1);
+      const cuerpo = clean.slice(0, -1);
+      const withDots = cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '-' + dv;
+      const withoutDots = cuerpo + '-' + dv;
+
+      // Buscar conductor por RUT (flexible: con puntos, sin puntos o limpio)
+      const { data: d, error: dErr } = await supabase
+        .from('drivers')
+        .select('id, nombre, rut')
+        .or(`rut.eq.${withoutDots},rut.eq.${withDots},rut.eq.${clean}`)
+        .maybeSingle();
+
+      if (dErr || !d) {
+        setLoginError('RUT no encontrado en la lista de conductores autorizados.');
+        return;
       }
 
-      // Buscar si el técnico tiene una patente asignada en la tabla tecnicos
-      const { data: tecnicos } = await supabase.from('tecnicos').select('data').limit(50);
+      // Validar PIN de seguridad (1234 predeterminado)
+      if (driverPin !== '1234') {
+        setLoginError('PIN de seguridad incorrecto. (PIN asignado: 1234)');
+        return;
+      }
+
+      setDriverId(d.id);
+      setDriverName(d.nombre);
+
+      // Buscar si el conductor tiene una patente habitual asignada en tecnicos
+      const { data: tecnicos } = await supabase.from('tecnicos').select('data').limit(100);
+      let assignedPlate = 'SIN ASIGNAR';
+      let assignedType = 'Vehículo de Flota';
       if (tecnicos) {
-        const match = tecnicos.find((t) => t.data?.rut?.replace(/[^0-9kK]/g, '') === driverRut.replace(/[^0-9kK]/g, ''));
+        const match = tecnicos.find((t) => (t.data?.rut || '').replace(/[^0-9kK]/g, '').toUpperCase() === clean);
         if (match && match.data?.patente) {
-          const assignedPlate = match.data.patente.toUpperCase().trim();
-          setSelectedPatente(assignedPlate);
-          setVehiculos((prev) => (prev.includes(assignedPlate) ? prev : [assignedPlate, ...prev]));
+          assignedPlate = match.data.patente.toUpperCase().trim();
+          assignedType = match.data.tipoVehiculo || 'Vehículo de Flota';
         }
       }
-    } catch (_) {}
 
-    setIsLoggedIn(true);
+      setSelectedPatente(assignedPlate);
+      setVehiculoTipo(assignedType);
+
+      setIsLoggedIn(true);
+    } catch (err: any) {
+      setLoginError('Error al conectar con la central: ' + (err?.message || 'Fallo de red'));
+    }
   };
 
-  // Iniciar Turno
+  // Iniciar Turno (Usa únicamente la patente oficial asignada por sistema)
   const handleStartShift = async () => {
-    const finalPatente = (isCustomPatente ? customPatente : selectedPatente).toUpperCase().trim();
-    if (!finalPatente) {
-      alert('Por favor ingrese o seleccione una patente de vehículo.');
+    const finalPatente = selectedPatente.toUpperCase().trim();
+    if (!finalPatente || finalPatente === 'SIN ASIGNAR') {
+      alert('Atención: No tienes una patente de vehículo asignada en el sistema. Contacta a operaciones.');
+      return;
+    }
+
+    if (!driverId || driverId === 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa') {
+      alert('Error: Sesión de conductor no válida. Por favor vuelva a iniciar sesión.');
+      setIsLoggedIn(false);
       return;
     }
 
@@ -288,14 +307,14 @@ export default function App() {
       let { data: v } = await supabase.from('vehicles').select('id').eq('patente', finalPatente).maybeSingle();
       if (!v) {
         try {
-          const { data: newV } = await supabase.from('vehicles').insert({ patente: finalPatente, tipo: 'Vehículo', activo: true }).select('id').single();
+          const { data: newV } = await supabase.from('vehicles').insert({ patente: finalPatente, tipo: vehiculoTipo, activo: true }).select('id').single();
           v = newV;
         } catch (_) {}
       }
 
       const vehicleId = v?.id || '11111111-1111-1111-1111-111111111111';
 
-      const { data: newShift } = await supabase
+      const { data: newShift, error: shiftErr } = await supabase
         .from('shifts')
         .insert({
           driver_id: driverId,
@@ -305,11 +324,15 @@ export default function App() {
         .select('id')
         .single();
 
-      const shiftId = newShift?.id || `shift-${Date.now()}`;
-      setActiveShiftId(shiftId);
+      if (shiftErr || !newShift?.id) {
+        alert('Error al iniciar turno en el servidor: ' + (shiftErr?.message || 'No se pudo crear el turno'));
+        return;
+      }
+
+      setActiveShiftId(newShift.id);
       setIsShiftActive(true);
-    } catch (err) {
-      alert('Error iniciando turno: ' + err);
+    } catch (err: any) {
+      alert('Error iniciando turno: ' + (err?.message || err));
     }
   };
 
@@ -331,18 +354,20 @@ export default function App() {
     setSpeedKmh(0);
   };
 
-  const finalDisplayPatente = (isCustomPatente ? customPatente : selectedPatente).toUpperCase().trim();
+  const finalDisplayPatente = selectedPatente.toUpperCase().trim();
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
       {!isLoggedIn ? (
         /* Pantalla de Login */
         <div className="flex-1 flex flex-col justify-center items-center px-6 py-12 max-w-md mx-auto w-full">
-          <div className="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-500/30 mb-4">
-            <Navigation className="w-8 h-8 text-white transform -rotate-45" />
+          <div className="flex flex-col items-center mb-6 text-center">
+            <div className="w-24 h-24 rounded-3xl overflow-hidden shadow-2xl shadow-purple-500/25 border-2 border-purple-500/30 mb-3 bg-white p-1 flex items-center justify-center">
+              <img src={logoImg} alt="Dasai Logo" className="w-full h-full object-contain rounded-2xl" />
+            </div>
+            <h1 className="text-2xl font-black tracking-tight text-white mb-0.5">GPS Conductor</h1>
+            <p className="text-xs text-slate-400">Dasai • Calidad & Servicio</p>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-white mb-1">GPS Conductor</h1>
-          <p className="text-xs text-slate-400 mb-8">Flota en Ruta • Telemetría Continua</p>
 
           <form onSubmit={handleLogin} className="w-full bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
             <div>
@@ -379,7 +404,7 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3.5 rounded-xl shadow-lg transition-colors text-sm"
+              className="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold py-3.5 rounded-xl shadow-lg transition-all text-sm tracking-wide"
             >
               INGRESAR AL SISTEMA
             </button>
@@ -390,9 +415,12 @@ export default function App() {
         <div className="flex-1 flex flex-col max-w-md mx-auto w-full p-4 space-y-4">
           {/* Header */}
           <header className="flex items-center justify-between pb-3 border-b border-slate-800">
-            <div>
-              <h2 className="font-bold text-sm text-white">{driverName}</h2>
-              <p className="text-[11px] font-mono text-slate-400">RUT: {driverRut}</p>
+            <div className="flex items-center space-x-3">
+              <img src={logoImg} alt="Dasai" className="w-10 h-10 rounded-xl object-contain bg-white p-0.5 shadow border border-purple-500/30" />
+              <div>
+                <h2 className="font-bold text-sm text-white">{driverName}</h2>
+                <p className="text-[11px] font-mono text-slate-400">RUT: {driverRut}</p>
+              </div>
             </div>
             <div className="flex items-center space-x-2">
               <button
@@ -430,51 +458,40 @@ export default function App() {
             <p className="text-xs text-slate-300">
               {isShiftActive 
                 ? 'Transmitiendo posición cada 12 segundos con la pantalla bloqueada.' 
-                : 'Verifique su patente e inicie su turno laboral para comenzar.'}
+                : 'Verifique su patente asignada e inicie su turno para comenzar.'}
             </p>
           </div>
 
-          {/* Selector o Edición de Patente de Vehículo */}
-          <div className="p-3.5 bg-slate-900 border border-slate-800 rounded-xl space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <Truck className="w-4 h-4 text-blue-400" />
-                <span className="text-xs text-slate-300 font-medium">Patente del Vehículo:</span>
-              </div>
-              {!isShiftActive && (
-                <button
-                  type="button"
-                  onClick={() => setIsCustomPatente(!isCustomPatente)}
-                  className="text-[11px] text-blue-400 hover:text-blue-300 flex items-center gap-1 font-semibold"
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  <span>{isCustomPatente ? 'Ver Lista' : 'Escribir otra'}</span>
-                </button>
-              )}
+          {/* Tarjeta de Vehículo Asignado Oficial (Fijo, Inmodificable) */}
+          <div className="p-4 bg-slate-900 border border-slate-800 rounded-2xl shadow-md space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-400 font-semibold flex items-center gap-1.5">
+                <Truck className="w-4 h-4 text-purple-400" />
+                Vehículo Asignado
+              </span>
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-2.5 py-0.5 rounded-full">
+                <BadgeCheck className="w-3.5 h-3.5" />
+                Oficial Central
+              </span>
             </div>
 
-            {isCustomPatente ? (
-              <input
-                type="text"
-                disabled={isShiftActive}
-                maxLength={8}
-                value={customPatente}
-                onChange={(e) => setCustomPatente(e.target.value.toUpperCase())}
-                placeholder="Ej: ABCD-12 o STGV98"
-                className="w-full bg-slate-950 border border-slate-700 text-white font-mono font-bold text-sm rounded-lg px-3 py-2 uppercase tracking-wider focus:border-blue-500 focus:outline-none"
-              />
-            ) : (
-              <select
-                value={selectedPatente}
-                disabled={isShiftActive}
-                onChange={(e) => setSelectedPatente(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 text-white font-mono font-bold text-xs rounded-lg px-3 py-2 focus:outline-none"
-              >
-                {vehiculos.map((p) => (
-                  <option key={p} value={p}>{p}</option>
-                ))}
-              </select>
-            )}
+            <div className="flex items-center justify-between bg-slate-950 border border-slate-800/80 rounded-xl px-4 py-3">
+              <div>
+                <span className="text-[10px] uppercase font-bold text-slate-500 block mb-0.5">Patente Registrada</span>
+                <span className="font-mono text-2xl font-black text-white tracking-widest">
+                  {selectedPatente || 'SIN ASIGNAR'}
+                </span>
+              </div>
+              <div className="text-right">
+                <span className="text-xs font-semibold text-slate-200 block">
+                  {vehiculoTipo}
+                </span>
+                <span className="text-[10px] text-slate-500 flex items-center justify-end gap-1">
+                  <ShieldAlert className="w-3 h-3 text-slate-400" />
+                  Inmodificable
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* Grilla de Telemetría */}

@@ -21,6 +21,13 @@ mobile/build/
 mobile/.dart_tool/
 *.lock
 
+# Android & Gradle
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+.gradle/
+
 # OS & Logs
 .DS_Store
 Thumbs.db

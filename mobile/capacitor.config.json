@@ -1,0 +1,8 @@
+{
+  "appId": "cl.flotagps.conductor",
+  "appName": "GPS Conductor",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

@@ -73,9 +73,14 @@ export default function FleetMap({
     const map = mapInstanceRef.current;
     if (!map) return;
 
-    vehicles.forEach((vehicle) => {
+    // Mostrar vehículos con turno activo o el conductor seleccionado
+    const vehiclesToDisplay = vehicles.filter(
+      (v) => v.shift_activo || v.estado_operativo !== 'fuera_de_turno' || v.driver_id === selectedVehicleId
+    );
+
+    vehiclesToDisplay.forEach((vehicle) => {
       const isSelected = vehicle.driver_id === selectedVehicleId;
-      const statusConfig = STATUS_COLORS[vehicle.estado_operativo];
+      const statusConfig = STATUS_COLORS[vehicle.estado_operativo] || STATUS_COLORS.fuera_de_turno;
       const heading = vehicle.heading || 0;
       const isMoving = vehicle.estado_operativo === 'en_movimiento';
 
@@ -160,10 +165,10 @@ export default function FleetMap({
       }
     });
 
-    // Limpiar marcadores de conductores eliminados
-    const currentDriverIds = new Set(vehicles.map((v) => v.driver_id));
+    // Limpiar marcadores que ya no deben mostrarse
+    const displayDriverIds = new Set(vehiclesToDisplay.map((v) => v.driver_id));
     Object.keys(markersRef.current).forEach((driverId) => {
-      if (!currentDriverIds.has(driverId)) {
+      if (!displayDriverIds.has(driverId)) {
         markersRef.current[driverId].remove();
         delete markersRef.current[driverId];
       }
