@@ -1,0 +1,269 @@
+'use client';
+
+import { useState } from 'react';
+import { 
+  FleetLiveVehicle, 
+  OperationalState 
+} from '@/types/fleet';
+import { 
+  Search, 
+  Navigation, 
+  Clock, 
+  Battery, 
+  BatteryLow, 
+  WifiOff, 
+  Smartphone, 
+  FileSpreadsheet, 
+  Radio
+} from 'lucide-react';
+
+interface FleetSidebarProps {
+  vehicles: FleetLiveVehicle[];
+  selectedVehicleId: string | null;
+  onSelectVehicle: (driverId: string) => void;
+  onOpenHistory: (vehicle: FleetLiveVehicle) => void;
+  onOpenDeviceStatus: (vehicle: FleetLiveVehicle) => void;
+  isSimulating: boolean;
+  onToggleSimulation: () => void;
+}
+
+const FILTER_LABELS: Record<'all' | OperationalState, string> = {
+  all: 'Todos',
+  en_movimiento: 'En ruta',
+  detenido: 'Detenidos',
+  sin_senal: 'Sin señal',
+  fuera_de_turno: 'Sin turno',
+};
+
+function formatRelativeTime(isoString: string): string {
+  try {
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return 'hace poco';
+    return d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch {
+    return 'hace poco';
+  }
+}
+
+export default function FleetSidebar({
+  vehicles,
+  selectedVehicleId,
+  onSelectVehicle,
+  onOpenHistory,
+  onOpenDeviceStatus,
+  isSimulating,
+  onToggleSimulation,
+}: FleetSidebarProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState<'all' | OperationalState>('all');
+
+  const counts = {
+    all: vehicles.length,
+    en_movimiento: vehicles.filter((v) => v.estado_operativo === 'en_movimiento').length,
+    detenido: vehicles.filter((v) => v.estado_operativo === 'detenido').length,
+    sin_senal: vehicles.filter((v) => v.estado_operativo === 'sin_senal').length,
+    fuera_de_turno: vehicles.filter((v) => v.estado_operativo === 'fuera_de_turno').length,
+  };
+
+  const filteredVehicles = vehicles.filter((v) => {
+    const matchesFilter = activeFilter === 'all' || v.estado_operativo === activeFilter;
+    const query = searchQuery.toLowerCase().trim();
+    const matchesSearch = 
+      v.conductor_nombre.toLowerCase().includes(query) ||
+      v.vehiculo_patente.toLowerCase().includes(query) ||
+      v.conductor_rut.toLowerCase().includes(query);
+    return matchesFilter && matchesSearch;
+  });
+
+  return (
+    <aside className="w-96 h-full flex flex-col bg-slate-900 border-r border-slate-800 text-slate-100 z-10 shadow-2xl">
+      {/* Header */}
+      <div className="p-4 border-b border-slate-800">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center space-x-2">
+            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-md">
+              <Radio className="w-5 h-5 animate-pulse" />
+            </div>
+            <div>
+              <h1 className="font-bold text-base leading-tight tracking-tight text-white">Rastreo Flota GPS</h1>
+              <p className="text-[11px] text-slate-400">Panel Central de Monitoreo</p>
+            </div>
+          </div>
+
+          <button
+            onClick={onToggleSimulation}
+            title={isSimulating ? 'Pausar simulación en vivo' : 'Activar simulación en vivo'}
+            className={`px-2.5 py-1 text-xs rounded-full font-medium transition-all flex items-center gap-1.5 border ${
+              isSimulating
+                ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50 hover:bg-emerald-500/30'
+                : 'bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-700'
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full ${isSimulating ? 'bg-emerald-400 animate-ping' : 'bg-slate-500'}`} />
+            {isSimulating ? 'Simulador Activo' : 'Simular'}
+          </button>
+        </div>
+
+        {/* Buscador */}
+        <div className="relative">
+          <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Buscar por conductor, patente o RUT..."
+            className="w-full pl-9 pr-3 py-2 bg-slate-800/80 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors"
+          />
+        </div>
+
+        {/* Filtros rápidos por estado */}
+        <div className="flex items-center gap-1 mt-3 overflow-x-auto pb-1 scrollbar-none">
+          {(['all', 'en_movimiento', 'detenido', 'sin_senal', 'fuera_de_turno'] as const).map((filterKey) => {
+            const isActive = activeFilter === filterKey;
+            return (
+              <button
+                key={filterKey}
+                onClick={() => setActiveFilter(filterKey)}
+                className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap font-medium transition-all flex items-center gap-1 ${
+                  isActive
+                    ? 'bg-blue-600 text-white shadow'
+                    : 'bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <span>{FILTER_LABELS[filterKey]}</span>
+                <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${isActive ? 'bg-blue-800 text-white' : 'bg-slate-900 text-slate-400'}`}>
+                  {counts[filterKey]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Lista de Vehículos */}
+      <div className="flex-1 overflow-y-auto divide-y divide-slate-800/60 p-2 space-y-1">
+        {filteredVehicles.length === 0 ? (
+          <div className="text-center py-12 text-slate-500 text-xs">
+            No se encontraron vehículos o conductores con los criterios actuales.
+          </div>
+        ) : (
+          filteredVehicles.map((vehicle) => {
+            const isSelected = vehicle.driver_id === selectedVehicleId;
+
+            return (
+              <div
+                key={vehicle.driver_id}
+                onClick={() => onSelectVehicle(vehicle.driver_id)}
+                className={`p-3 rounded-xl cursor-pointer transition-all ${
+                  isSelected
+                    ? 'bg-blue-900/30 border border-blue-500/50 shadow-lg'
+                    : 'bg-slate-800/40 border border-transparent hover:bg-slate-800/80'
+                }`}
+              >
+                {/* Cabecera Tarjeta: Patente y Estado */}
+                <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex items-center space-x-2">
+                    <span className="font-mono font-bold text-sm bg-slate-950 px-2 py-0.5 rounded border border-slate-700 text-white tracking-wider">
+                      {vehicle.vehiculo_patente}
+                    </span>
+                    <span className="text-xs text-slate-400 truncate max-w-[140px]">
+                      {vehicle.vehiculo_tipo}
+                    </span>
+                  </div>
+
+                  {/* Badge de Estado Operativo */}
+                  <div className="flex items-center space-x-1.5">
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full ${
+                        vehicle.estado_operativo === 'en_movimiento'
+                          ? 'bg-emerald-400 animate-pulse'
+                          : vehicle.estado_operativo === 'detenido'
+                          ? 'bg-amber-400'
+                          : vehicle.estado_operativo === 'sin_senal'
+                          ? 'bg-red-400'
+                          : 'bg-slate-500'
+                      }`}
+                    />
+                    <span className="text-[11px] font-semibold text-slate-300 capitalize">
+                      {FILTER_LABELS[vehicle.estado_operativo]}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Info Conductor */}
+                <div className="flex items-center justify-between text-xs text-slate-300 mb-2">
+                  <div className="truncate font-medium">{vehicle.conductor_nombre}</div>
+                  <div className="text-[11px] font-mono text-slate-400">{vehicle.conductor_rut}</div>
+                </div>
+
+                {/* Telemetría rápida: Velocidad, Batería, Reporte */}
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800 text-[11px] text-slate-400">
+                  <div className="flex items-center space-x-1">
+                    <Navigation className="w-3.5 h-3.5 text-blue-400 transform" style={{ transform: `rotate(${vehicle.heading}deg)` }} />
+                    <span className="font-semibold text-white">{vehicle.speed.toFixed(0)} km/h</span>
+                  </div>
+
+                  <div className="flex items-center space-x-1">
+                    {vehicle.battery < 20 ? (
+                      <BatteryLow className="w-3.5 h-3.5 text-red-400 animate-bounce" />
+                    ) : (
+                      <Battery className="w-3.5 h-3.5 text-emerald-400" />
+                    )}
+                    <span className={vehicle.battery < 20 ? 'text-red-400 font-bold' : 'text-slate-300'}>
+                      {vehicle.battery}%
+                    </span>
+                  </div>
+
+                  <div className="flex items-center space-x-1 justify-end">
+                    {vehicle.estado_operativo === 'sin_senal' ? (
+                      <WifiOff className="w-3.5 h-3.5 text-red-400" />
+                    ) : (
+                      <Clock className="w-3.5 h-3.5 text-slate-500" />
+                    )}
+                    <span className="truncate">{formatRelativeTime(vehicle.ultima_ubicacion)}</span>
+                  </div>
+                </div>
+
+                {/* Acciones de Tarjeta */}
+                <div className="flex items-center justify-end gap-2 mt-2.5 pt-2 border-t border-slate-800/60">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenDeviceStatus(vehicle);
+                    }}
+                    className="p-1 text-slate-400 hover:text-white hover:bg-slate-700/60 rounded text-[11px] flex items-center gap-1 transition-colors"
+                    title="Diagnóstico de dispositivo y batería"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>Dispositivo</span>
+                  </button>
+
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenHistory(vehicle);
+                    }}
+                    className="p-1 px-2 text-blue-400 hover:text-blue-300 hover:bg-blue-900/40 rounded text-[11px] font-medium flex items-center gap-1 transition-colors"
+                    title="Ver historial de ruta y paradas"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Historial</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Footer de Estado de Sistema */}
+      <div className="p-3 bg-slate-950 border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
+        <div className="flex items-center space-x-1.5">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          <span>Red Supabase Realtime</span>
+        </div>
+        <span className="text-slate-500">v1.0.0 (Chile)</span>
+      </div>
+    </aside>
+  );
+}
