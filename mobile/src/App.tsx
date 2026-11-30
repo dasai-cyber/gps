@@ -98,7 +98,7 @@ export default function App() {
   const trackingIntervalRef = useRef<any>(null);
   const lastLocationRef = useRef<{ lat: number; lng: number } | null>(null);
 
-  // Inicialización de red y cola local
+  // Inicialización de red, cola local y restauración de sesión activa
   useEffect(() => {
     Network.getStatus().then((status) => setIsOnline(status.connected));
     Network.addListener('networkStatusChange', (status) => {
@@ -115,6 +115,38 @@ export default function App() {
     // Cargar cola offline existente
     const queue = JSON.parse(localStorage.getItem('offline_gps_queue') || '[]');
     setPendingQueueCount(queue.length);
+
+    // Restaurar sesión de conductor persistente
+    const savedSession = localStorage.getItem('gps_driver_session');
+    if (savedSession) {
+      try {
+        const session = JSON.parse(savedSession);
+        if (session.driverId && session.driverRut) {
+          setIsLoggedIn(true);
+          setDriverId(session.driverId);
+          setDriverRut(session.driverRut);
+          setDriverName(session.driverName || 'Conductor');
+          setSelectedPatente(session.selectedPatente || 'SIN ASIGNAR');
+          setVehiculoTipo(session.vehiculoTipo || 'Vehículo de Flota');
+
+          // Comprobar de inmediato si hay un turno abierto en Supabase para este chofer
+          supabase
+            .from('shifts')
+            .select('id, vehicle_id, inicio')
+            .eq('driver_id', session.driverId)
+            .is('fin', null)
+            .order('inicio', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+            .then(({ data: openShift }) => {
+              if (openShift) {
+                setActiveShiftId(openShift.id);
+                setIsShiftActive(true);
+              }
+            });
+        }
+      } catch (_) {}
+    }
   }, []);
 
   // Enviar a Supabase o guardar en cola local
@@ -276,6 +308,30 @@ export default function App() {
       setSelectedPatente(assignedPlate);
       setVehiculoTipo(assignedType);
 
+      // Guardar sesión persistente
+      localStorage.setItem('gps_driver_session', JSON.stringify({
+        driverId: d.id,
+        driverRut,
+        driverName: d.nombre,
+        selectedPatente: assignedPlate,
+        vehiculoTipo: assignedType,
+      }));
+
+      // Comprobar de inmediato si ya tiene un turno abierto en Supabase
+      const { data: openShift } = await supabase
+        .from('shifts')
+        .select('id, vehicle_id, inicio')
+        .eq('driver_id', d.id)
+        .is('fin', null)
+        .order('inicio', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (openShift) {
+        setActiveShiftId(openShift.id);
+        setIsShiftActive(true);
+      }
+
       setIsLoggedIn(true);
     } catch (err: any) {
       setLoginError('Error al conectar con la central: ' + (err?.message || 'Fallo de red'));
@@ -300,6 +356,22 @@ export default function App() {
       const perm = await Geolocation.requestPermissions();
       if (perm.location === 'denied') {
         alert('Debe conceder permiso de ubicación para iniciar el turno.');
+        return;
+      }
+
+      // Si ya existía un turno abierto sin finalizar en Supabase, reanudarlo
+      const { data: existingShift } = await supabase
+        .from('shifts')
+        .select('id')
+        .eq('driver_id', driverId)
+        .is('fin', null)
+        .order('inicio', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (existingShift) {
+        setActiveShiftId(existingShift.id);
+        setIsShiftActive(true);
         return;
       }
 
@@ -342,11 +414,16 @@ export default function App() {
       return;
     }
 
-    if (activeShiftId) {
-      try {
-        await supabase.from('shifts').update({ fin: new Date().toISOString() }).eq('id', activeShiftId);
-      } catch (_) {}
-    }
+    try {
+      const now = new Date().toISOString();
+      if (activeShiftId) {
+        await supabase.from('shifts').update({ fin: now }).eq('id', activeShiftId);
+      }
+      if (driverId) {
+        // Cerrar cualquier turno restante para este conductor
+        await supabase.from('shifts').update({ fin: now }).eq('driver_id', driverId).is('fin', null);
+      }
+    } catch (_) {}
 
     await flushOfflineQueue();
     setIsShiftActive(false);
@@ -433,6 +510,7 @@ export default function App() {
               <button
                 onClick={() => {
                   if (isShiftActive) handleStopShift();
+                  localStorage.removeItem('gps_driver_session');
                   setIsLoggedIn(false);
                 }}
                 className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
