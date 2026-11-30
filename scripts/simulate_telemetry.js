@@ -3,8 +3,7 @@
 /**
  * ==============================================================================
  * SIMULADOR DE TELEMETRÍA GPS DE FLOTA EN TIEMPO REAL
- * Genera transmisiones de posición, velocidad, rumbo y estado de batería
- * simulando desplazamientos reales por autopistas de Santiago de Chile.
+ * Transmite posiciones, rumbo, velocidad y batería a Supabase en vivo.
  * ==============================================================================
  */
 
@@ -12,10 +11,10 @@ const { createClient } = require('@supabase/supabase-js');
 const fs = require('fs');
 const path = require('path');
 
-// Cargar variables de entorno desde web/.env.local si existen
+// Cargar variables de entorno desde web/.env.local
 const envLocalPath = path.join(__dirname, '..', 'web', '.env.local');
-let supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
-let supabaseKey = process.env.SUPABASE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+let supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+let supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
 if (fs.existsSync(envLocalPath)) {
   const content = fs.readFileSync(envLocalPath, 'utf8');
@@ -24,86 +23,95 @@ if (fs.existsSync(envLocalPath)) {
     if (match) {
       const key = match[1].trim();
       const val = match[2].trim().replace(/^['"](.*)['"]$/, '$1');
-      if (key === 'NEXT_PUBLIC_SUPABASE_URL' && !supabaseUrl) supabaseUrl = val;
-      if (key === 'NEXT_PUBLIC_SUPABASE_ANON_KEY' && !supabaseKey) supabaseKey = val;
+      if (key === 'NEXT_PUBLIC_SUPABASE_URL') supabaseUrl = val;
+      if (key === 'NEXT_PUBLIC_SUPABASE_ANON_KEY' || key === 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') {
+        if (!supabaseKey) supabaseKey = val;
+      }
     }
   });
 }
 
-const isSupabaseReady = supabaseUrl && supabaseKey && !supabaseUrl.includes('tu-proyecto');
-const supabase = isSupabaseReady ? createClient(supabaseUrl, supabaseKey) : null;
+const supabase = createClient(supabaseUrl, supabaseKey);
 
 console.log('='.repeat(70));
-console.log('🚛 SIMULADOR DE TELEMETRÍA GPS DE FLOTA (CHILE)');
+console.log('🚛 SIMULADOR DE TELEMETRÍA GPS DE FLOTA • EN VIVO');
 console.log('='.repeat(70));
-console.log(`Estado Supabase: ${isSupabaseReady ? `CONECTADO (${supabaseUrl})` : 'MODO LOCAL / STANDALONE'}`);
-console.log('Presione Ctrl + C para detener la simulación.');
+console.log(`Supabase Conectado: ${supabaseUrl}`);
+console.log('Transmitiendo datos en tiempo real hacia tu base de datos...');
+console.log('Presione Ctrl + C para detener.');
 console.log('-'.repeat(70));
 
-// Flota simulada con rutas de Santiago
-const SIMULATED_VEHICLES = [
-  {
-    patente: 'CJPL-42',
-    shift_id: 's1111111-1111-1111-1111-111111111111',
-    driver_id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-    conductor: 'Juan Carlos Pérez',
-    tipo: 'Furgón Mercedes Sprinter',
-    lat: -33.4560,
-    lng: -70.6650,
-    speed: 55.0,
-    heading: 180,
-    battery: 78,
-    state: 'en_movimiento',
-  },
-  {
-    patente: 'GKRT-89',
-    shift_id: 's2222222-2222-2222-2222-222222222222',
-    driver_id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
-    conductor: 'Rodrigo Andrés Morales',
-    tipo: 'Camión 3/4 Hyundai HD78',
-    lat: -33.3610,
-    lng: -70.7300,
-    speed: 0.0,
-    heading: 90,
-    battery: 92,
-    state: 'detenido',
-  },
-  {
-    patente: 'RHVY-90',
-    shift_id: 's5555555-5555-5555-5555-555555555555',
-    driver_id: 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',
-    conductor: 'Mauricio Fuentes Castro',
-    tipo: 'Furgón Maxus eDeliver',
-    lat: -33.4150,
-    lng: -70.5850,
-    speed: 48.0,
-    heading: 260,
-    battery: 65,
-    state: 'en_movimiento',
-  },
-];
+let activeShifts = [];
 
-let cycle = 0;
+async function setupShifts() {
+  // Obtener o crear turnos activos para los conductores de prueba
+  const { data: drivers } = await supabase.from('drivers').select('id, nombre, rut');
+  const { data: vehicles } = await supabase.from('vehicles').select('id, patente');
 
-async function runTelemetryTick() {
-  cycle++;
-  const timestamp = new Date().toISOString();
-  console.log(`\n⏱️ [Ciclo #${cycle} - ${new Date().toLocaleTimeString('es-CL')}]`);
+  if (!drivers || drivers.length === 0 || !vehicles || vehicles.length === 0) {
+    console.error('No se encontraron conductores o vehículos en la base de datos.');
+    process.exit(1);
+  }
 
-  for (const v of SIMULATED_VEHICLES) {
+  for (let i = 0; i < drivers.length; i++) {
+    const driver = drivers[i];
+    const vehicle = vehicles[i % vehicles.length];
+
+    // Buscar si ya tiene turno activo
+    let { data: shift } = await supabase
+      .from('shifts')
+      .select('id')
+      .eq('driver_id', driver.id)
+      .is('fin', null)
+      .maybeSingle();
+
+    if (!shift) {
+      const { data: newShift } = await supabase
+        .from('shifts')
+        .insert({
+          driver_id: driver.id,
+          vehicle_id: vehicle.id,
+          inicio: new Date().toISOString(),
+        })
+        .select('id')
+        .single();
+      shift = newShift;
+    }
+
+    activeShifts.push({
+      shift_id: shift.id,
+      driver_id: driver.id,
+      driver_name: driver.nombre,
+      patente: vehicle.patente,
+      lat: -33.4560 - i * 0.03,
+      lng: -70.6650 - i * 0.02,
+      speed: i === 0 ? 54.0 : 0.0,
+      heading: i === 0 ? 180 : 90,
+      battery: 88 - i * 10,
+      state: i === 0 ? 'en_movimiento' : 'detenido',
+    });
+  }
+
+  console.log(`✅ Configurados ${activeShifts.length} turnos activos para simulación.`);
+}
+
+let tick = 0;
+
+async function sendTelemetry() {
+  tick++;
+  console.log(`\n📡 [Transmisión #${tick} - ${new Date().toLocaleTimeString('es-CL')}]`);
+
+  for (const v of activeShifts) {
     if (v.state === 'en_movimiento') {
-      // Variar velocidad y rumbo suavemente
-      v.speed = Math.max(25, Math.min(85, v.speed + (Math.random() - 0.5) * 6));
-      v.heading = (v.heading + (Math.random() - 0.5) * 5 + 360) % 360;
+      v.speed = Math.max(30, Math.min(85, v.speed + (Math.random() - 0.5) * 6));
+      v.heading = (v.heading + (Math.random() - 0.5) * 4 + 360) % 360;
 
-      // Calcular avance geográfico (aprox. 3 segundos a velocidad km/h)
       const distDeg = (v.speed / 3600 / 111) * 3;
       const rad = (v.heading * Math.PI) / 180;
       v.lat += Math.cos(rad) * distDeg;
       v.lng += Math.sin(rad) * distDeg;
 
-      // Descarga gradual de batería
-      if (Math.random() > 0.8) v.battery = Math.max(10, v.battery - 1);
+      if (Math.random() > 0.8) v.battery = Math.max(12, v.battery - 1);
     }
 
     const payload = {
@@ -112,30 +120,30 @@ async function runTelemetryTick() {
       lng: Number(v.lng.toFixed(6)),
       speed: Number(v.speed.toFixed(1)),
       heading: Math.round(v.heading),
-      accuracy: Number((5 + Math.random() * 4).toFixed(1)),
+      accuracy: Number((4 + Math.random() * 4).toFixed(1)),
       battery: v.battery,
-      recorded_at: timestamp,
+      is_charging: false,
+      recorded_at: new Date().toISOString(),
     };
 
-    console.log(
-      `  📍 ${v.patente} (${v.conductor}): ${payload.lat}, ${payload.lng} | ` +
-      `Vel: ${payload.speed} km/h | Rumbo: ${payload.heading}° | Bat: ${payload.battery}% | ` +
-      `Estado: ${v.state}`
-    );
+    const { error } = await supabase.from('locations').insert(payload);
 
-    // Si Supabase está configurado, enviar a la base de datos
-    if (supabase) {
-      try {
-        const { error } = await supabase.from('locations').insert(payload);
-        if (error) console.error(`    ❌ Error Supabase (${v.patente}):`, error.message);
-      } catch (err) {
-        console.error(`    ❌ Excepción al enviar:`, err.message);
-      }
+    if (error) {
+      console.error(`  ❌ Error (${v.patente}):`, error.message);
+    } else {
+      console.log(
+        `  📍 ${v.patente} (${v.driver_name}): ` +
+        `[${payload.lat}, ${payload.lng}] | ` +
+        `Vel: ${payload.speed} km/h | Rumbo: ${payload.heading}° | Bat: ${payload.battery}%`
+      );
     }
   }
 }
 
-// Ejecutar cada 3 segundos
-const INTERVAL_MS = 3000;
-setInterval(runTelemetryTick, INTERVAL_MS);
-runTelemetryTick();
+async function main() {
+  await setupShifts();
+  setInterval(sendTelemetry, 3000);
+  sendTelemetry();
+}
+
+main().catch(console.error);
