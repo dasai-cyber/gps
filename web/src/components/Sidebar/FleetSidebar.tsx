@@ -164,10 +164,10 @@ export default function FleetSidebar({
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="flex items-center space-x-2">
                     <span className="font-mono font-bold text-sm bg-slate-950 px-2 py-0.5 rounded border border-slate-700 text-white tracking-wider">
-                      {vehicle.vehiculo_patente || 'SIN TURNO'}
+                      {vehicle.vehiculo_patente || 'SIN PATENTE'}
                     </span>
                     <span className="text-xs text-slate-400 truncate max-w-[140px]">
-                      {vehicle.vehiculo_tipo || 'Sin asignar'}
+                      {vehicle.vehiculo_tipo || 'Vehículo de Flota'}
                     </span>
                   </div>
 

@@ -39,8 +39,32 @@ export default function DashboardPage() {
           .from('v_fleet_live')
           .select('*');
 
+        // Cargar datos de técnicos para asociar patentes habituales
+        const { data: tecnicos } = await supabase!.from('tecnicos').select('data');
+        const plateByRut = new Map<string, { patente: string; tipo: string }>();
+        if (tecnicos) {
+          tecnicos.forEach((t) => {
+            if (t.data?.rut && t.data?.patente) {
+              const cleanRut = t.data.rut.replace(/[^0-9kK]/g, '').toUpperCase();
+              plateByRut.set(cleanRut, {
+                patente: t.data.patente.toUpperCase().trim(),
+                tipo: t.data.tipoVehiculo || 'Furgón',
+              });
+            }
+          });
+        }
+
         if (!error && data && data.length > 0) {
-          setVehicles(data as FleetLiveVehicle[]);
+          const enriched = data.map((v) => {
+            const cleanRut = (v.conductor_rut || '').replace(/[^0-9kK]/g, '').toUpperCase();
+            const techInfo = plateByRut.get(cleanRut);
+            return {
+              ...v,
+              vehiculo_patente: v.vehiculo_patente || techInfo?.patente || 'SIN ASIGNAR',
+              vehiculo_tipo: v.vehiculo_tipo || techInfo?.tipo || 'Vehículo de Flota',
+            };
+          });
+          setVehicles(enriched as FleetLiveVehicle[]);
         }
 
         const { data: alertsData } = await supabase!
