@@ -68,10 +68,10 @@ export default function FleetSidebar({
   const filteredVehicles = vehicles.filter((v) => {
     const matchesFilter = activeFilter === 'all' || v.estado_operativo === activeFilter;
     const query = searchQuery.toLowerCase().trim();
-    const matchesSearch = 
-      v.conductor_nombre.toLowerCase().includes(query) ||
-      v.vehiculo_patente.toLowerCase().includes(query) ||
-      v.conductor_rut.toLowerCase().includes(query);
+    const nombre = (v.conductor_nombre || '').toLowerCase();
+    const patente = (v.vehiculo_patente || '').toLowerCase();
+    const rut = (v.conductor_rut || '').toLowerCase();
+    const matchesSearch = nombre.includes(query) || patente.includes(query) || rut.includes(query);
     return matchesFilter && matchesSearch;
   });
 
@@ -164,10 +164,10 @@ export default function FleetSidebar({
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="flex items-center space-x-2">
                     <span className="font-mono font-bold text-sm bg-slate-950 px-2 py-0.5 rounded border border-slate-700 text-white tracking-wider">
-                      {vehicle.vehiculo_patente}
+                      {vehicle.vehiculo_patente || 'SIN TURNO'}
                     </span>
                     <span className="text-xs text-slate-400 truncate max-w-[140px]">
-                      {vehicle.vehiculo_tipo}
+                      {vehicle.vehiculo_tipo || 'Sin asignar'}
                     </span>
                   </div>
 

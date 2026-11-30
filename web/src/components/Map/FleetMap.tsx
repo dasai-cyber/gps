@@ -90,7 +90,7 @@ export default function FleetMap({
             </svg>
           </div>
           <div class="mt-1 px-1.5 py-0.5 rounded shadow text-[10px] font-bold tracking-tight bg-slate-900/90 text-white border border-slate-700 whitespace-nowrap">
-            ${vehicle.vehiculo_patente}
+            ${vehicle.vehiculo_patente || 'Sin Patente'}
           </div>
         </div>
       `;
@@ -107,8 +107,8 @@ export default function FleetMap({
         <div class="p-1 min-w-[220px] font-sans text-slate-800">
           <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
             <div>
-              <div class="font-bold text-sm text-slate-900">${vehicle.vehiculo_patente}</div>
-              <div class="text-xs text-slate-500">${vehicle.vehiculo_tipo}</div>
+              <div class="font-bold text-sm text-slate-900">${vehicle.vehiculo_patente || 'Sin Patente Asignada'}</div>
+              <div class="text-xs text-slate-500">${vehicle.vehiculo_tipo || 'Vehículo de Flota'}</div>
             </div>
             <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold text-white" style="background-color: ${statusConfig.bg}">
               ${statusConfig.label}
@@ -118,19 +118,19 @@ export default function FleetMap({
           <div class="space-y-1.5 text-xs">
             <div class="flex justify-between">
               <span class="text-slate-500">Conductor:</span>
-              <span class="font-medium text-slate-700">${vehicle.conductor_nombre}</span>
+              <span class="font-medium text-slate-700">${vehicle.conductor_nombre || 'N/A'}</span>
             </div>
             <div class="flex justify-between">
               <span class="text-slate-500">RUT:</span>
-              <span class="font-mono text-slate-600">${vehicle.conductor_rut}</span>
+              <span class="font-mono text-slate-600">${vehicle.conductor_rut || 'N/A'}</span>
             </div>
             <div class="flex justify-between">
               <span class="text-slate-500">Velocidad:</span>
-              <span class="font-bold text-slate-900">${vehicle.speed.toFixed(0)} km/h</span>
+              <span class="font-bold text-slate-900">${(vehicle.speed ?? 0).toFixed(0)} km/h</span>
             </div>
             <div class="flex justify-between">
               <span class="text-slate-500">Batería:</span>
-              <span class="font-medium ${vehicle.battery < 20 ? 'text-red-600 font-bold' : 'text-slate-700'}">${vehicle.battery}%</span>
+              <span class="font-medium ${(vehicle.battery ?? 100) < 20 ? 'text-red-600 font-bold' : 'text-slate-700'}">${vehicle.battery ?? 100}%</span>
             </div>
             <div class="flex justify-between">
               <span class="text-slate-500">Último reporte:</span>

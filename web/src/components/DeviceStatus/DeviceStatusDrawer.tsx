@@ -40,7 +40,7 @@ export default function DeviceStatusDrawer({
             <div>
               <h2 className="font-bold text-sm text-white">Diagnóstico de Dispositivo Móvil</h2>
               <p className="text-[11px] text-slate-400">
-                {vehicle.conductor_nombre} • {vehicle.vehiculo_patente}
+                {vehicle.conductor_nombre} • {vehicle.vehiculo_patente || 'Sin vehículo asignado'}
               </p>
             </div>
           </div>

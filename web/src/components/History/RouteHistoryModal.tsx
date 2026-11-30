@@ -67,7 +67,7 @@ export default function RouteHistoryModal({
           <div>
             <div className="flex items-center space-x-2">
               <span className="font-mono font-bold text-sm bg-slate-900 px-2 py-0.5 rounded border border-slate-700 text-white">
-                {vehicle.vehiculo_patente}
+                {vehicle.vehiculo_patente || 'Sin Patente'}
               </span>
               <h2 className="font-bold text-base text-white">Historial de Ruta y Telemetría</h2>
             </div>
