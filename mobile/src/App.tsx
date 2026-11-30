@@ -1,0 +1,642 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { createClient } from '@supabase/supabase-js';
+import { Geolocation } from '@capacitor/geolocation';
+import { Network } from '@capacitor/network';
+import { Device } from '@capacitor/device';
+import { 
+  Navigation, 
+  BadgeCheck, 
+  Battery, 
+  Wifi, 
+  WifiOff, 
+  AlertTriangle, 
+  HelpCircle, 
+  LogOut, 
+  Play, 
+  Square, 
+  Truck, 
+  ShieldAlert,
+  Edit3
+} from 'lucide-react';
+
+const SUPABASE_URL = 'https://leywfiyfluizgkhjxtxl.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_voRcDIR5lq7u9Wv6Sv86-Q_r2lhk8N-';
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+interface TelemetryPoint {
+  shift_id: string;
+  lat: number;
+  lng: number;
+  speed: number;
+  heading: number;
+  accuracy: number;
+  battery: number;
+  is_charging: boolean;
+  recorded_at: string;
+}
+
+// Validación Módulo 11 de RUT Chileno
+function validarRutChileno(rutCompleto: string): boolean {
+  const clean = rutCompleto.replace(/[^0-9kK]/g, '').toUpperCase();
+  if (clean.length < 8) return false;
+  const cuerpo = clean.slice(0, -1);
+  const dv = clean.slice(-1);
+
+  let suma = 0;
+  let mul = 2;
+  for (let i = cuerpo.length - 1; i >= 0; i--) {
+    suma += parseInt(cuerpo[i], 10) * mul;
+    mul = mul < 7 ? mul + 1 : 2;
+  }
+  const res = 11 - (suma % 11);
+  const dvEsperado = res === 11 ? '0' : res === 10 ? 'K' : res.toString();
+  return dv === dvEsperado;
+}
+
+function formatRutInput(val: string): string {
+  const clean = val.replace(/[^0-9kK]/g, '').toUpperCase();
+  if (clean.length <= 1) return clean;
+  const dv = clean.slice(-1);
+  const cuerpo = clean.slice(0, -1);
+  let formatted = '';
+  for (let i = 0; i < cuerpo.length; i++) {
+    if (i > 0 && (cuerpo.length - i) % 3 === 0) formatted += '.';
+    formatted += cuerpo[i];
+  }
+  return `${formatted}-${dv}`;
+}
+
+export default function App() {
+  // Estado de Sesión
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [driverRut, setDriverRut] = useState('');
+  const [driverPin, setDriverPin] = useState('');
+  const [driverName, setDriverName] = useState('Juan Carlos Pérez');
+  const [driverId, setDriverId] = useState('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+  const [loginError, setLoginError] = useState('');
+
+  // Estado de Turno y Vehículos
+  const [isShiftActive, setIsShiftActive] = useState(false);
+  const [activeShiftId, setActiveShiftId] = useState<string | null>(null);
+  const [selectedPatente, setSelectedPatente] = useState('CJPL-42');
+  const [customPatente, setCustomPatente] = useState('');
+  const [isCustomPatente, setIsCustomPatente] = useState(false);
+  const [vehiculos, setVehiculos] = useState<string[]>(['CJPL-42', 'GKRT-89', 'LXBW-15']);
+
+  // Telemetría & Diagnóstico
+  const [gpsAccuracy, setGpsAccuracy] = useState<number>(5.2);
+  const [speedKmh, setSpeedKmh] = useState<number>(0);
+  const [batteryLevel, setBatteryLevel] = useState<number>(85);
+  const [isOnline, setIsOnline] = useState(true);
+  const [pendingQueueCount, setPendingQueueCount] = useState<number>(0);
+  const [lastTransmittedTime, setLastTransmittedTime] = useState<string>('Nunca');
+
+  // Modales
+  const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [showBatteryGuide, setShowBatteryGuide] = useState(false);
+  const [selectedBrand, setSelectedBrand] = useState<'samsung' | 'xiaomi' | 'huawei' | 'motorola'>('samsung');
+
+  // Referencias para timers
+  const trackingIntervalRef = useRef<any>(null);
+  const lastLocationRef = useRef<{ lat: number; lng: number } | null>(null);
+
+  // Inicialización de red, cola local y vehículos de Supabase
+  useEffect(() => {
+    Network.getStatus().then((status) => setIsOnline(status.connected));
+    Network.addListener('networkStatusChange', (status) => {
+      setIsOnline(status.connected);
+      if (status.connected) {
+        flushOfflineQueue();
+      }
+    });
+
+    Device.getBatteryInfo().then((info) => {
+      if (info.batteryLevel) setBatteryLevel(Math.round(info.batteryLevel * 100));
+    });
+
+    // Cargar cola offline existente
+    const queue = JSON.parse(localStorage.getItem('offline_gps_queue') || '[]');
+    setPendingQueueCount(queue.length);
+
+    // Cargar lista dinámica de vehículos desde Supabase
+    supabase.from('vehicles').select('patente').order('patente').then(({ data }) => {
+      if (data && data.length > 0) {
+        const plates = data.map((v) => v.patente);
+        setVehiculos(plates);
+        if (plates.length > 0 && !selectedPatente) {
+          setSelectedPatente(plates[0]);
+        }
+      }
+    });
+  }, []);
+
+  // Enviar a Supabase o guardar en cola local
+  const transmitOrEnqueue = async (point: TelemetryPoint) => {
+    if (point.accuracy > 100.0) return;
+
+    try {
+      const net = await Network.getStatus();
+      if (net.connected) {
+        const { error } = await supabase.from('locations').insert(point);
+        if (!error) {
+          setLastTransmittedTime(new Date().toLocaleTimeString('es-CL'));
+          return;
+        }
+      }
+    } catch (_) {}
+
+    const queue: TelemetryPoint[] = JSON.parse(localStorage.getItem('offline_gps_queue') || '[]');
+    queue.push(point);
+    localStorage.setItem('offline_gps_queue', JSON.stringify(queue));
+    setPendingQueueCount(queue.length);
+  };
+
+  // Vaciar cola offline al recuperar internet
+  const flushOfflineQueue = async () => {
+    const queue: TelemetryPoint[] = JSON.parse(localStorage.getItem('offline_gps_queue') || '[]');
+    if (queue.length === 0) return;
+
+    try {
+      const { error } = await supabase.from('locations').insert(queue);
+      if (!error) {
+        localStorage.removeItem('offline_gps_queue');
+        setPendingQueueCount(0);
+      }
+    } catch (_) {}
+  };
+
+  // Motor de rastreo en segundo plano
+  useEffect(() => {
+    if (!isShiftActive || !activeShiftId) {
+      if (trackingIntervalRef.current) clearInterval(trackingIntervalRef.current);
+      return;
+    }
+
+    const capturePosition = async () => {
+      try {
+        const position = await Geolocation.getCurrentPosition({
+          enableHighAccuracy: true,
+          timeout: 10000,
+        });
+
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        const acc = position.coords.accuracy || 6.0;
+        const speed = position.coords.speed ? Math.max(0, position.coords.speed * 3.6) : 0;
+        const heading = position.coords.heading || 0;
+
+        setGpsAccuracy(acc);
+        setSpeedKmh(Math.round(speed));
+        lastLocationRef.current = { lat, lng };
+
+        let bat = batteryLevel;
+        try {
+          const info = await Device.getBatteryInfo();
+          if (info.batteryLevel) bat = Math.round(info.batteryLevel * 100);
+          setBatteryLevel(bat);
+        } catch (_) {}
+
+        const point: TelemetryPoint = {
+          shift_id: activeShiftId,
+          lat,
+          lng,
+          speed: Number(speed.toFixed(1)),
+          heading: Math.round(heading),
+          accuracy: Number(acc.toFixed(1)),
+          battery: bat,
+          is_charging: false,
+          recorded_at: new Date().toISOString(),
+        };
+
+        await transmitOrEnqueue(point);
+      } catch (err) {
+        console.warn('Error capturando posición GPS:', err);
+      }
+    };
+
+    capturePosition();
+    trackingIntervalRef.current = setInterval(capturePosition, 12000);
+
+    return () => {
+      if (trackingIntervalRef.current) clearInterval(trackingIntervalRef.current);
+    };
+  }, [isShiftActive, activeShiftId]);
+
+  // Manejar Login
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+
+    if (!validarRutChileno(driverRut)) {
+      setLoginError('El RUT ingresado no es válido.');
+      return;
+    }
+    if (driverPin.length < 4) {
+      setLoginError('El PIN debe tener al menos 4 dígitos.');
+      return;
+    }
+
+    const accepted = localStorage.getItem('chile_privacy_consent');
+    if (!accepted) {
+      setShowPrivacyModal(true);
+      return;
+    }
+
+    await completeUserLogin();
+  };
+
+  const completeUserLogin = async () => {
+    try {
+      // Buscar conductor por RUT
+      const { data: d } = await supabase.from('drivers').select('id, nombre').eq('rut', driverRut).maybeSingle();
+      if (d) {
+        setDriverId(d.id);
+        setDriverName(d.nombre);
+      }
+
+      // Buscar si el técnico tiene una patente asignada en la tabla tecnicos
+      const { data: tecnicos } = await supabase.from('tecnicos').select('data').limit(50);
+      if (tecnicos) {
+        const match = tecnicos.find((t) => t.data?.rut?.replace(/[^0-9kK]/g, '') === driverRut.replace(/[^0-9kK]/g, ''));
+        if (match && match.data?.patente) {
+          const assignedPlate = match.data.patente.toUpperCase().trim();
+          setSelectedPatente(assignedPlate);
+          setVehiculos((prev) => (prev.includes(assignedPlate) ? prev : [assignedPlate, ...prev]));
+        }
+      }
+    } catch (_) {}
+
+    setIsLoggedIn(true);
+  };
+
+  // Iniciar Turno
+  const handleStartShift = async () => {
+    const finalPatente = (isCustomPatente ? customPatente : selectedPatente).toUpperCase().trim();
+    if (!finalPatente) {
+      alert('Por favor ingrese o seleccione una patente de vehículo.');
+      return;
+    }
+
+    try {
+      const perm = await Geolocation.requestPermissions();
+      if (perm.location === 'denied') {
+        alert('Debe conceder permiso de ubicación para iniciar el turno.');
+        return;
+      }
+
+      // Buscar si el vehículo ya existe en vehicles, si no crearlo
+      let { data: v } = await supabase.from('vehicles').select('id').eq('patente', finalPatente).maybeSingle();
+      if (!v) {
+        try {
+          const { data: newV } = await supabase.from('vehicles').insert({ patente: finalPatente, tipo: 'Vehículo', activo: true }).select('id').single();
+          v = newV;
+        } catch (_) {}
+      }
+
+      const vehicleId = v?.id || '11111111-1111-1111-1111-111111111111';
+
+      const { data: newShift } = await supabase
+        .from('shifts')
+        .insert({
+          driver_id: driverId,
+          vehicle_id: vehicleId,
+          inicio: new Date().toISOString(),
+        })
+        .select('id')
+        .single();
+
+      const shiftId = newShift?.id || `shift-${Date.now()}`;
+      setActiveShiftId(shiftId);
+      setIsShiftActive(true);
+    } catch (err) {
+      alert('Error iniciando turno: ' + err);
+    }
+  };
+
+  // Terminar Turno
+  const handleStopShift = async () => {
+    if (!window.confirm('¿Seguro que deseas finalizar el turno? El rastreo se detendrá inmediatamente.')) {
+      return;
+    }
+
+    if (activeShiftId) {
+      try {
+        await supabase.from('shifts').update({ fin: new Date().toISOString() }).eq('id', activeShiftId);
+      } catch (_) {}
+    }
+
+    await flushOfflineQueue();
+    setIsShiftActive(false);
+    setActiveShiftId(null);
+    setSpeedKmh(0);
+  };
+
+  const finalDisplayPatente = (isCustomPatente ? customPatente : selectedPatente).toUpperCase().trim();
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
+      {!isLoggedIn ? (
+        /* Pantalla de Login */
+        <div className="flex-1 flex flex-col justify-center items-center px-6 py-12 max-w-md mx-auto w-full">
+          <div className="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-500/30 mb-4">
+            <Navigation className="w-8 h-8 text-white transform -rotate-45" />
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-white mb-1">GPS Conductor</h1>
+          <p className="text-xs text-slate-400 mb-8">Flota en Ruta • Telemetría Continua</p>
+
+          <form onSubmit={handleLogin} className="w-full bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">RUT del Conductor</label>
+              <input
+                type="text"
+                value={driverRut}
+                onChange={(e) => setDriverRut(formatRutInput(e.target.value))}
+                placeholder="17.422.788-8"
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm font-semibold tracking-wide focus:border-blue-500 focus:outline-none"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">PIN Numérico</label>
+              <input
+                type="password"
+                maxLength={6}
+                value={driverPin}
+                onChange={(e) => setDriverPin(e.target.value.replace(/\D/g, ''))}
+                placeholder="••••"
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm font-semibold tracking-widest focus:border-blue-500 focus:outline-none"
+                required
+              />
+            </div>
+
+            {loginError && (
+              <div className="p-3 bg-red-950/60 border border-red-800 rounded-xl text-xs text-red-300 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3.5 rounded-xl shadow-lg transition-colors text-sm"
+            >
+              INGRESAR AL SISTEMA
+            </button>
+          </form>
+        </div>
+      ) : (
+        /* Pantalla Principal del Conductor */
+        <div className="flex-1 flex flex-col max-w-md mx-auto w-full p-4 space-y-4">
+          {/* Header */}
+          <header className="flex items-center justify-between pb-3 border-b border-slate-800">
+            <div>
+              <h2 className="font-bold text-sm text-white">{driverName}</h2>
+              <p className="text-[11px] font-mono text-slate-400">RUT: {driverRut}</p>
+            </div>
+            <div className="flex items-center space-x-2">
+              <button
+                onClick={() => setShowBatteryGuide(true)}
+                className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-amber-400 hover:bg-slate-800"
+                title="Guía de batería"
+              >
+                <HelpCircle className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => {
+                  if (isShiftActive) handleStopShift();
+                  setIsLoggedIn(false);
+                }}
+                className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
+                title="Cerrar sesión"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          </header>
+
+          {/* Banner de Estado de Turno */}
+          <div className={`p-4 rounded-2xl border transition-all ${
+            isShiftActive 
+              ? 'bg-emerald-950/30 border-emerald-500/50 shadow-lg shadow-emerald-950/40' 
+              : 'bg-slate-900 border-slate-800'
+          }`}>
+            <div className="flex items-center space-x-3 mb-2">
+              <div className={`w-3.5 h-3.5 rounded-full ${isShiftActive ? 'bg-emerald-400 animate-ping' : 'bg-slate-600'}`} />
+              <span className={`text-xs font-bold uppercase tracking-wider ${isShiftActive ? 'text-emerald-400' : 'text-slate-400'}`}>
+                {isShiftActive ? `En Turno • Patente ${finalDisplayPatente}` : 'Sin Turno Activo'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-300">
+              {isShiftActive 
+                ? 'Transmitiendo posición cada 12 segundos con la pantalla bloqueada.' 
+                : 'Verifique su patente e inicie su turno laboral para comenzar.'}
+            </p>
+          </div>
+
+          {/* Selector o Edición de Patente de Vehículo */}
+          <div className="p-3.5 bg-slate-900 border border-slate-800 rounded-xl space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <Truck className="w-4 h-4 text-blue-400" />
+                <span className="text-xs text-slate-300 font-medium">Patente del Vehículo:</span>
+              </div>
+              {!isShiftActive && (
+                <button
+                  type="button"
+                  onClick={() => setIsCustomPatente(!isCustomPatente)}
+                  className="text-[11px] text-blue-400 hover:text-blue-300 flex items-center gap-1 font-semibold"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>{isCustomPatente ? 'Ver Lista' : 'Escribir otra'}</span>
+                </button>
+              )}
+            </div>
+
+            {isCustomPatente ? (
+              <input
+                type="text"
+                disabled={isShiftActive}
+                maxLength={8}
+                value={customPatente}
+                onChange={(e) => setCustomPatente(e.target.value.toUpperCase())}
+                placeholder="Ej: ABCD-12 o STGV98"
+                className="w-full bg-slate-950 border border-slate-700 text-white font-mono font-bold text-sm rounded-lg px-3 py-2 uppercase tracking-wider focus:border-blue-500 focus:outline-none"
+              />
+            ) : (
+              <select
+                value={selectedPatente}
+                disabled={isShiftActive}
+                onChange={(e) => setSelectedPatente(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 text-white font-mono font-bold text-xs rounded-lg px-3 py-2 focus:outline-none"
+              >
+                {vehiculos.map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* Grilla de Telemetría */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl">
+              <div className="flex items-center space-x-1.5 text-slate-400 text-[11px] mb-1">
+                <Navigation className="w-3.5 h-3.5 text-blue-400" />
+                <span>Velocímetro</span>
+              </div>
+              <div className="text-lg font-bold text-white">{speedKmh} <span className="text-xs text-slate-400 font-normal">km/h</span></div>
+            </div>
+
+            <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl">
+              <div className="flex items-center space-x-1.5 text-slate-400 text-[11px] mb-1">
+                <BadgeCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Precisión GPS</span>
+              </div>
+              <div className="text-lg font-bold text-white">±{gpsAccuracy.toFixed(0)} <span className="text-xs text-slate-400 font-normal">metros</span></div>
+            </div>
+
+            <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl">
+              <div className="flex items-center space-x-1.5 text-slate-400 text-[11px] mb-1">
+                <Battery className="w-3.5 h-3.5 text-amber-400" />
+                <span>Batería</span>
+              </div>
+              <div className="text-lg font-bold text-white">{batteryLevel}%</div>
+            </div>
+
+            <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl">
+              <div className="flex items-center space-x-1.5 text-slate-400 text-[11px] mb-1">
+                {isOnline ? <Wifi className="w-3.5 h-3.5 text-emerald-400" /> : <WifiOff className="w-3.5 h-3.5 text-red-400" />}
+                <span>Red & Cola</span>
+              </div>
+              <div className="text-xs font-bold text-white mt-1">
+                {isOnline ? 'En línea' : 'Sin Señal'} {pendingQueueCount > 0 && `(${pendingQueueCount} p.)`}
+              </div>
+            </div>
+          </div>
+
+          <div className="text-[11px] text-center text-slate-500">
+            Último reporte exitoso: <span className="text-slate-400">{lastTransmittedTime}</span>
+          </div>
+
+          <div className="flex-1" />
+
+          {/* Botón Principal INICIAR / TERMINAR */}
+          <button
+            onClick={isShiftActive ? handleStopShift : handleStartShift}
+            className={`w-full py-4 rounded-2xl font-bold text-base flex items-center justify-center space-x-2 shadow-xl transition-all ${
+              isShiftActive
+                ? 'bg-red-600 hover:bg-red-500 text-white shadow-red-600/30'
+                : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/30'
+            }`}
+          >
+            {isShiftActive ? (
+              <>
+                <Square className="w-5 h-5 fill-current" />
+                <span>TERMINAR TURNO</span>
+              </>
+            ) : (
+              <>
+                <Play className="w-5 h-5 fill-current" />
+                <span>INICIAR TURNO</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Modal Consentimiento de Privacidad (Chile) */}
+      {showPrivacyModal && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-sm w-full space-y-4">
+            <div className="flex items-center space-x-2 text-blue-400">
+              <ShieldAlert className="w-6 h-6" />
+              <h3 className="font-bold text-base text-white">Privacidad y Telemetría</h3>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              En conformidad con la legislación laboral chilena sobre privacidad:
+              <br /><br />
+              • La geolocalización satelital se recopila **únicamente** durante el turno activo.
+              <br />
+              • Al presionar "TERMINAR TURNO", el rastreo se detiene inmediatamente.
+              <br />
+              • Solo el personal de despacho y logística tiene acceso a las coordenadas.
+            </p>
+            <button
+              onClick={async () => {
+                localStorage.setItem('chile_privacy_consent', 'true');
+                setShowPrivacyModal(false);
+                await completeUserLogin();
+              }}
+              className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-xl text-xs"
+            >
+              ACEPTO Y COMPRENDO
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Guía de Batería por Marca */}
+      {showBatteryGuide && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-sm w-full space-y-4 max-h-[85vh] overflow-y-auto">
+            <h3 className="font-bold text-sm text-white flex items-center gap-1.5">
+              <HelpCircle className="w-4 h-4 text-amber-400" />
+              Ahorro de Batería por Fabricante
+            </h3>
+            
+            <div className="flex space-x-1 bg-slate-950 p-1 rounded-xl">
+              {(['samsung', 'xiaomi', 'huawei', 'motorola'] as const).map((brand) => (
+                <button
+                  key={brand}
+                  onClick={() => setSelectedBrand(brand)}
+                  className={`flex-1 py-1 text-[11px] font-bold rounded-lg capitalize ${
+                    selectedBrand === brand ? 'bg-blue-600 text-white' : 'text-slate-400'
+                  }`}
+                >
+                  {brand}
+                </button>
+              ))}
+            </div>
+
+            <div className="text-xs text-slate-300 space-y-2 bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+              {selectedBrand === 'samsung' && (
+                <>
+                  <p>1. Ajustes &gt; Cuidado del dispositivo &gt; Batería.</p>
+                  <p>2. "Límites de uso en segundo plano" &gt; "Aplicaciones que nunca se suspenden".</p>
+                  <p>3. Agregar **GPS Conductor**.</p>
+                </>
+              )}
+              {selectedBrand === 'xiaomi' && (
+                <>
+                  <p>1. Ajustes &gt; Aplicaciones &gt; GPS Conductor.</p>
+                  <p>2. Activar **Inicio Automático**.</p>
+                  <p>3. En Ahorro de batería, seleccionar **Sin restricciones**.</p>
+                </>
+              )}
+              {selectedBrand === 'huawei' && (
+                <>
+                  <p>1. Ajustes &gt; Batería &gt; Inicio de aplicaciones.</p>
+                  <p>2. Desactivar automático en GPS Conductor.</p>
+                  <p>3. Activar manualmente: Ejecutar en segundo plano.</p>
+                </>
+              )}
+              {selectedBrand === 'motorola' && (
+                <>
+                  <p>1. Ajustes &gt; Apps &gt; GPS Conductor &gt; Batería.</p>
+                  <p>2. Seleccionar opción **Sin restricciones**.</p>
+                </>
+              )}
+            </div>
+
+            <button
+              onClick={() => setShowBatteryGuide(false)}
+              className="w-full bg-slate-800 hover:bg-slate-700 text-white font-semibold py-2.5 rounded-xl text-xs"
+            >
+              Cerrar Guía
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
