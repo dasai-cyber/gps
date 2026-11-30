@@ -3,6 +3,8 @@
   "appName": "GPS Conductor",
   "webDir": "dist",
   "server": {
+    "url": "https://mobile-ten-wine.vercel.app",
+    "cleartext": true,
     "androidScheme": "https"
   }
 }
