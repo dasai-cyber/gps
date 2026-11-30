@@ -6,11 +6,11 @@ import 'services/background_tracking_service.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Inicializar Supabase (reemplazar con las credenciales de tu proyecto)
+  // Inicializar Supabase con tu proyecto
   try {
     await Supabase.initialize(
-      url: 'https://tu-proyecto.supabase.co',
-      anonKey: 'tu-anon-key',
+      url: 'https://leywfiyfluizgkhjxtxl.supabase.co',
+      anonKey: 'sb_publishable_voRcDIR5lq7u9Wv6Sv86-Q_r2lhk8N-',
     );
   } catch (e) {
     debugPrint('Supabase no inicializado en entorno local: $e');
