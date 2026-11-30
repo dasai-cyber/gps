@@ -53,11 +53,10 @@ export default function FleetMap({
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
-    // CartoDB Positron / OSM tiles claros y modernos
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    // OpenStreetMap standard tiles (sin necesidad de API key)
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 19,
-      subdomains: 'abcd',
     }).addTo(map);
 
     historyLayerGroupRef.current = L.layerGroup().addTo(map);
@@ -271,8 +270,8 @@ export default function FleetMap({
   }, [activeHistory]);
 
   return (
-    <div className="relative w-full h-full">
-      <div ref={mapContainerRef} className="w-full h-full z-0" />
+    <div className="relative w-full h-full" style={{ width: '100%', height: '100%' }}>
+      <div ref={mapContainerRef} className="w-full h-full z-0" style={{ width: '100%', height: '100%' }} />
     </div>
   );
 }

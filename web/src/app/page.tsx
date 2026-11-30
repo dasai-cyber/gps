@@ -14,6 +14,7 @@ export default function DashboardPage() {
   const [vehicles, setVehicles] = useState<FleetLiveVehicle[]>(INITIAL_FLEET_VEHICLES);
   const [alerts, setAlerts] = useState<AlertItem[]>(INITIAL_ALERTS);
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
+  const [isMounted, setIsMounted] = useState<boolean>(false);
 
   // Modales y vistas secundarias
   const [historyVehicle, setHistoryVehicle] = useState<FleetLiveVehicle | null>(null);
@@ -22,6 +23,10 @@ export default function DashboardPage() {
 
   // Estado del simulador en vivo
   const [isSimulating, setIsSimulating] = useState<boolean>(true);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   // Conexión Supabase Realtime (si está configurado con credenciales válidas)
   useEffect(() => {
@@ -152,6 +157,17 @@ export default function DashboardPage() {
   const handleAcknowledgeAlert = useCallback((alertId: string) => {
     setAlerts((prev) => prev.map((a) => (a.id === alertId ? { ...a, atendida: true } : a)));
   }, []);
+
+  if (!isMounted) {
+    return (
+      <main className="flex w-screen h-screen items-center justify-center bg-slate-950 text-slate-400">
+        <div className="flex flex-col items-center space-y-3">
+          <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+          <span className="text-sm font-medium">Iniciando panel de rastreo GPS de flota...</span>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="relative flex w-screen h-screen overflow-hidden bg-slate-950 font-sans">
