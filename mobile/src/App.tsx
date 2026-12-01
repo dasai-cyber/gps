@@ -40,6 +40,7 @@ interface GpsBackgroundPlugin {
     vehiculoTipo: string;
   }): Promise<{ started: boolean; needsPermission?: boolean; shiftId?: string }>;
   stopTracking(): Promise<{ stopped: boolean }>;
+  getAppVersion(): Promise<{ versionCode: number; versionName: string }>;
   getState(): Promise<{
     isActive: boolean;
     shiftId: string;
@@ -160,10 +161,11 @@ export default function App() {
   const [pendingQueueCount, setPendingQueueCount] = useState<number>(0);
   const [lastTransmittedTime, setLastTransmittedTime] = useState<string>('Nunca');
 
-  // Modales
+  // Modales y auto-actualización APK
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [showBatteryGuide, setShowBatteryGuide] = useState(false);
   const [selectedBrand, setSelectedBrand] = useState<'samsung' | 'xiaomi' | 'huawei' | 'motorola'>('samsung');
+  const [updateAvailable, setUpdateAvailable] = useState<{ versionName: string; apkUrl: string; notes?: string } | null>(null);
 
   // Referencias para timers
   const trackingIntervalRef = useRef<any>(null);
@@ -366,6 +368,22 @@ export default function App() {
     setPendingQueueCount(queue.length);
 
     syncActiveShift();
+
+    // Comprobar si existe una versión nativa más reciente en Vercel
+    if (HAS_NATIVE_BG_SERVICE) {
+      Promise.all([
+        GpsBackground.getAppVersion().catch(() => ({ versionCode: 1, versionName: '1.0' })),
+        fetch(`/version.json?t=${Date.now()}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]).then(([localVer, remoteVer]) => {
+        if (remoteVer && remoteVer.versionCode && remoteVer.versionCode > (localVer?.versionCode || 0)) {
+          setUpdateAvailable({
+            versionName: remoteVer.versionName || 'Nueva',
+            apkUrl: remoteVer.apkUrl || 'https://mobile-ten-wine.vercel.app/GPS-Conductor.apk',
+            notes: remoteVer.notes,
+          });
+        }
+      });
+    }
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -792,6 +810,22 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
+      {updateAvailable && (
+        <div className="bg-gradient-to-r from-blue-600 to-purple-600 px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-white shadow-lg">
+          <div className="min-w-0">
+            <div className="font-bold">Nueva versión v{updateAvailable.versionName} disponible</div>
+            {updateAvailable.notes && <div className="text-[10px] text-blue-100 truncate">{updateAvailable.notes}</div>}
+          </div>
+          <a
+            href={updateAvailable.apkUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 bg-white text-blue-700 font-bold px-3 py-1.5 rounded-lg text-[11px] shadow"
+          >
+            Actualizar
+          </a>
+        </div>
+      )}
       {!isLoggedIn ? (
         /* Pantalla de Login */
         <div className="flex-1 flex flex-col justify-center items-center px-6 py-12 max-w-md mx-auto w-full">
@@ -967,7 +1001,7 @@ export default function App() {
           <div className="text-[11px] text-center text-slate-500 space-y-0.5">
             <div>Último reporte exitoso: <span className="text-slate-400">{lastTransmittedTime}</span></div>
             <div className="text-[10px] text-slate-600">
-              v1.3 • {HAS_NATIVE_BG_SERVICE ? 'Servicio 2do Plano Nativo' : 'Modo Web'}
+              v1.4 • {HAS_NATIVE_BG_SERVICE ? 'Servicio 2do Plano Nativo' : 'Modo Web'}
             </div>
           </div>
 

@@ -1,0 +1,6 @@
+{
+  "versionCode": 5,
+  "versionName": "1.4",
+  "apkUrl": "https://mobile-ten-wine.vercel.app/GPS-Conductor.apk",
+  "notes": "Velocidad Doppler real cada 1s, servicio 2do plano estable y auto-actualizador integrado"
+}

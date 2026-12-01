@@ -4,7 +4,9 @@ import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.os.Build;
 
 import androidx.core.content.ContextCompat;
 
@@ -138,6 +140,23 @@ public class GpsBackgroundPlugin extends Plugin {
 
         JSObject ret = new JSObject();
         ret.put("stopped", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getAppVersion(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            PackageInfo pInfo = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            long vCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? pInfo.getLongVersionCode()
+                : pInfo.versionCode;
+            ret.put("versionCode", vCode);
+            ret.put("versionName", pInfo.versionName != null ? pInfo.versionName : "1.0");
+        } catch (Throwable ignored) {
+            ret.put("versionCode", 1);
+            ret.put("versionName", "1.0");
+        }
         call.resolve(ret);
     }
 
