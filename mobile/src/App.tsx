@@ -38,7 +38,7 @@ interface GpsBackgroundPlugin {
     driverRut: string;
     driverName: string;
     vehiculoTipo: string;
-  }): Promise<{ started: boolean; shiftId: string }>;
+  }): Promise<{ started: boolean; needsPermission?: boolean; shiftId?: string }>;
   stopTracking(): Promise<{ stopped: boolean }>;
   getState(): Promise<{
     isActive: boolean;
@@ -186,7 +186,7 @@ export default function App() {
 
     if (HAS_NATIVE_BG_SERVICE) {
       try {
-        await GpsBackground.startTracking({
+        const res = await GpsBackground.startTracking({
           shiftId,
           patente: meta.patente,
           supabaseUrl: SUPABASE_URL,
@@ -196,6 +196,21 @@ export default function App() {
           driverName: meta.driverName,
           vehiculoTipo: meta.vehiculoTipo,
         });
+        if (res?.needsPermission) {
+          const perm = await Geolocation.requestPermissions();
+          if (perm.location === 'granted' || perm.coarseLocation === 'granted') {
+            await GpsBackground.startTracking({
+              shiftId,
+              patente: meta.patente,
+              supabaseUrl: SUPABASE_URL,
+              supabaseKey: SUPABASE_KEY,
+              driverId: meta.driverId,
+              driverRut: meta.driverRut,
+              driverName: meta.driverName,
+              vehiculoTipo: meta.vehiculoTipo,
+            });
+          }
+        }
       } catch (e) {
         console.warn('No se pudo iniciar servicio nativo:', e);
       }
@@ -918,7 +933,7 @@ export default function App() {
           <div className="text-[11px] text-center text-slate-500 space-y-0.5">
             <div>Último reporte exitoso: <span className="text-slate-400">{lastTransmittedTime}</span></div>
             <div className="text-[10px] text-slate-600">
-              v1.1 • {HAS_NATIVE_BG_SERVICE ? 'Servicio 2do Plano Nativo' : 'Modo Web'}
+              v1.2 • {HAS_NATIVE_BG_SERVICE ? 'Servicio 2do Plano Nativo' : 'Modo Web'}
             </div>
           </div>
 

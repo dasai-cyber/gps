@@ -76,55 +76,53 @@ public class GpsTrackingService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent != null ? intent.getAction() : null;
-
-        if (ACTION_STOP.equals(action)) {
-            stopTrackingInternal();
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        boolean active = prefs.getBoolean("is_active", false);
-        String shiftId = prefs.getString("shift_id", null);
-        String patente = prefs.getString("patente", "Vehículo");
-
-        if (!active || shiftId == null || shiftId.isEmpty()) {
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-
-        // Verificar permiso de ubicación antes de iniciar foreground service tipo location (Android 14)
-        boolean hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-        boolean hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-
-        if (!hasFine && !hasCoarse) {
-            Log.w(TAG, "Sin permisos de ubicación para iniciar servicio en primer plano");
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-
-        Notification notification = buildNotification(patente, "Turno activo • Enviando GPS en tiempo real");
         try {
+            String action = intent != null ? intent.getAction() : null;
+
+            if (ACTION_STOP.equals(action)) {
+                stopTrackingInternal();
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            boolean active = prefs.getBoolean("is_active", false);
+            String shiftId = prefs.getString("shift_id", null);
+            String patente = prefs.getString("patente", "Vehículo");
+
+            if (!active || shiftId == null || shiftId.isEmpty()) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+
+            // Verificar permiso de ubicación antes de iniciar foreground service tipo location (Android 14)
+            boolean hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            boolean hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+
+            if (!hasFine && !hasCoarse) {
+                Log.w(TAG, "Sin permisos de ubicación para iniciar servicio en primer plano");
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+
+            Notification notification = buildNotification(patente, "Turno activo • Enviando GPS en tiempo real");
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
             } else {
                 startForeground(NOTIFICATION_ID, notification);
             }
-        } catch (Exception e) {
-            Log.e(TAG, "Error en startForeground: " + e.getMessage());
-            try {
-                startForeground(NOTIFICATION_ID, notification);
-            } catch (Exception ex) {
-                Log.e(TAG, "Fallo fallback startForeground: " + ex.getMessage());
+
+            if (!isRunning) {
+                startTrackingInternal();
             }
-        }
 
-        if (!isRunning) {
-            startTrackingInternal();
+            return START_STICKY;
+        } catch (Throwable t) {
+            Log.e(TAG, "Error controlado en onStartCommand: " + t.getMessage(), t);
+            stopTrackingInternal();
+            stopSelf();
+            return START_NOT_STICKY;
         }
-
-        return START_STICKY;
     }
 
     private void startTrackingInternal() {
@@ -476,7 +474,7 @@ public class GpsTrackingService extends Service {
         return new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("GPS Conductor Dasai • " + patente)
             .setContentText(contentText)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
