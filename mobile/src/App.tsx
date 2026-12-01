@@ -821,6 +821,131 @@ export default function App() {
     }
   }, [isShiftActive, activeShiftId]);
 
+  // Sincronizar automáticamente las vueltas y SG con la tabla public.servicios de OpsDasai (V1..V7, SG1..SG7, PUNTOS, HORARIO)
+  const syncVueltasToOpsDasai = async (
+    currentVueltas: ShiftVuelta[],
+    options?: { isClosingShift?: boolean; latestObs?: string }
+  ): Promise<boolean> => {
+    try {
+      const now = new Date();
+      const todayCl = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Santiago',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(now);
+      const horaCl = new Intl.DateTimeFormat('es-CL', {
+        timeZone: 'America/Santiago',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(now);
+
+      const plateClean = selectedPatente.toUpperCase().trim();
+      const nameClean = (driverName || '').toUpperCase().trim();
+
+      // Ordenar vueltas por número y armar campos v1..v7 y sg1..sg7 que lee OpsDasai
+      const sorted = [...currentVueltas].sort((a, b) => a.numero_vuelta - b.numero_vuelta);
+      const vFields: Record<string, string> = {};
+      let totalSg = 0;
+      for (let i = 1; i <= 7; i++) {
+        const item = sorted[i - 1];
+        if (item) {
+          vFields[`v${i}`] = 'OK';
+          vFields[`sg${i}`] = String(item.cantidad_sg);
+          totalSg += item.cantidad_sg || 0;
+        } else {
+          vFields[`v${i}`] = '';
+          vFields[`sg${i}`] = '';
+        }
+      }
+
+      // Buscar si ya existe un servicio de hoy en OpsDasai para esta patente o conductor
+      const { data: todayRows } = await supabase
+        .from('servicios')
+        .select('id, data')
+        .eq('data->>fecha', todayCl);
+
+      const existing = (todayRows || []).find((row: any) => {
+        const rp = (row.data?.patente || '').toUpperCase().trim();
+        const rn = (row.data?.asignadoA || '').toUpperCase().trim();
+        return (plateClean && rp === plateClean) || (nameClean && rn === nameClean);
+      });
+
+      if (existing) {
+        const updatedData = {
+          ...existing.data,
+          ...vFields,
+          sg: vFields.sg1 || existing.data?.sg || '',
+          puntos: String(totalSg),
+          horaInicio: existing.data?.horaInicio || horaCl,
+          ...(options?.isClosingShift ? { horaTermino: horaCl } : {}),
+        };
+        const { error: updErr } = await supabase
+          .from('servicios')
+          .update({ data: updatedData })
+          .eq('id', existing.id);
+        return !updErr;
+      }
+
+      // Si no existía servicio de hoy en OpsDasai y hay vueltas registradas, crearlo automáticamente
+      if (sorted.length === 0) return false;
+
+      // Detectar categoría oficial del técnico (Paquetería / DHL / Supermercado)
+      let categoria = 'coordinacion';
+      let prefix = 'coord';
+      let defaultLocal = options?.latestObs || 'SUPERMERCADO';
+      let comunaTech = '';
+      try {
+        const cleanRut = (driverRut || '').replace(/[^0-9kK]/g, '').toUpperCase();
+        const { data: tecnicos } = await supabase.from('tecnicos').select('data').limit(100);
+        const match = (tecnicos || []).find(
+          (t: any) => (t.data?.rut || '').replace(/[^0-9kK]/g, '').toUpperCase() === cleanRut
+        );
+        const tipoServ = (match?.data?.tipoServicio || '').toLowerCase();
+        comunaTech = match?.data?.comuna || '';
+        if (tipoServ.includes('paquet')) {
+          categoria = 'paqueteria';
+          prefix = 'paq';
+          defaultLocal = options?.latestObs || 'PAQUETERIA';
+        } else if (tipoServ.includes('dhl')) {
+          categoria = 'dhl';
+          prefix = 'dhl';
+          defaultLocal = options?.latestObs || 'DHL';
+        }
+      } catch (_) {}
+
+      const newId = `${prefix}-${Date.now()}`;
+      const newServiceData = {
+        ...vFields,
+        sg: vFields.sg1 || '',
+        type: categoria,
+        categoria,
+        fecha: todayCl,
+        folio: '',
+        local: defaultLocal,
+        comuna: comunaTech,
+        puntos: String(totalSg),
+        patente: plateClean,
+        vueltas: String(sorted.length),
+        valorDia: '',
+        vehiculo: vehiculoTipo || 'Furgón',
+        adicional: '',
+        asignadoA: nameClean,
+        horaInicio: horaCl,
+        horaTermino: options?.isClosingShift ? horaCl : '',
+      };
+
+      const { error: insErr } = await supabase
+        .from('servicios')
+        .insert({ id: newId, data: newServiceData });
+      return !insErr;
+    } catch (e) {
+      console.warn('Error sincronizando vueltas con OpsDasai:', e);
+      return false;
+    }
+  };
+
   const handleAddVuelta = async (e: React.FormEvent) => {
     e.preventDefault();
     setVueltaFeedback(null);
@@ -842,6 +967,7 @@ export default function App() {
 
     setSavingVuelta(true);
     try {
+      const obsClean = obsInput.trim();
       const { data, error } = await supabase
         .from('shift_vueltas')
         .insert({
@@ -850,7 +976,7 @@ export default function App() {
           patente: selectedPatente.toUpperCase().trim() || 'SIN ASIGNAR',
           numero_vuelta: nextVueltaNum,
           cantidad_sg: sgNum,
-          observacion: obsInput.trim(),
+          observacion: obsClean,
         })
         .select('*')
         .single();
@@ -861,14 +987,18 @@ export default function App() {
           text: 'No se pudo guardar la vuelta. Verifica conexión o avisa a central.',
         });
       } else {
-        setVueltas((prev) => [...prev, data as ShiftVuelta]);
+        const nextList = [...vueltas, data as ShiftVuelta];
+        setVueltas(nextList);
         setSgInput('');
         setObsInput('');
+        const syncedOps = await syncVueltasToOpsDasai(nextList, { latestObs: obsClean });
         setVueltaFeedback({
           type: 'ok',
-          text: `Vuelta #${nextVueltaNum} guardada (${sgNum} SG)`,
+          text: syncedOps
+            ? `Vuelta #${nextVueltaNum} guardada (${sgNum} SG) • Sincronizado en OpsDasai`
+            : `Vuelta #${nextVueltaNum} guardada (${sgNum} SG)`,
         });
-        setTimeout(() => setVueltaFeedback(null), 3500);
+        setTimeout(() => setVueltaFeedback(null), 4000);
       }
     } catch (err: any) {
       setVueltaFeedback({ type: 'err', text: 'Error de red al guardar vuelta.' });
@@ -882,7 +1012,9 @@ export default function App() {
     try {
       const { error } = await supabase.from('shift_vueltas').delete().eq('id', vuelta.id);
       if (!error) {
-        setVueltas((prev) => prev.filter((v) => v.id !== vuelta.id));
+        const remaining = vueltas.filter((v) => v.id !== vuelta.id);
+        setVueltas(remaining);
+        await syncVueltasToOpsDasai(remaining);
       }
     } catch (_) {}
   };
@@ -906,6 +1038,9 @@ export default function App() {
       if (driverId) {
         // Cerrar cualquier turno restante para este conductor
         await supabase.from('shifts').update({ fin: now }).eq('driver_id', driverId).is('fin', null);
+      }
+      if (vueltas.length > 0) {
+        await syncVueltasToOpsDasai(vueltas, { isClosingShift: true });
       }
     } catch (_) {}
 
