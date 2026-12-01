@@ -844,7 +844,7 @@ export default function App() {
                 type="text"
                 value={driverRut}
                 onChange={(e) => setDriverRut(formatRutInput(e.target.value))}
-                placeholder="17.422.788-8"
+                placeholder="Ingresa tu RUT"
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm font-semibold tracking-wide focus:border-blue-500 focus:outline-none"
                 required
               />
