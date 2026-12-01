@@ -369,13 +369,19 @@ export default function App() {
 
     syncActiveShift();
 
-    // Comprobar si existe una versión nativa más reciente en Vercel
+    // Comprobar si existe una versión nativa más reciente en Vercel (solo si la APK soporta getAppVersion)
     if (HAS_NATIVE_BG_SERVICE) {
       Promise.all([
-        GpsBackground.getAppVersion().catch(() => ({ versionCode: 1, versionName: '1.0' })),
+        GpsBackground.getAppVersion().catch(() => null),
         fetch(`/version.json?t=${Date.now()}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]).then(([localVer, remoteVer]) => {
-        if (remoteVer && remoteVer.versionCode && remoteVer.versionCode > (localVer?.versionCode || 0)) {
+        if (
+          localVer &&
+          typeof localVer.versionCode === 'number' &&
+          remoteVer &&
+          typeof remoteVer.versionCode === 'number' &&
+          remoteVer.versionCode > localVer.versionCode
+        ) {
           setUpdateAvailable({
             versionName: remoteVer.versionName || 'Nueva',
             apkUrl: remoteVer.apkUrl || 'https://mobile-ten-wine.vercel.app/GPS-Conductor.apk',
@@ -811,19 +817,31 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
       {updateAvailable && (
-        <div className="bg-gradient-to-r from-blue-600 to-purple-600 px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-white shadow-lg">
-          <div className="min-w-0">
+        <div className="bg-gradient-to-r from-blue-600 to-purple-600 px-3 py-2.5 flex items-center justify-between gap-2 text-xs text-white shadow-lg">
+          <div className="min-w-0 flex-1">
             <div className="font-bold">Nueva versión v{updateAvailable.versionName} disponible</div>
             {updateAvailable.notes && <div className="text-[10px] text-blue-100 truncate">{updateAvailable.notes}</div>}
           </div>
-          <a
-            href={updateAvailable.apkUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="shrink-0 bg-white text-blue-700 font-bold px-3 py-1.5 rounded-lg text-[11px] shadow"
+          <button
+            type="button"
+            onClick={() => {
+              const win = window.open(updateAvailable.apkUrl, '_system');
+              if (!win) {
+                window.location.href = updateAvailable.apkUrl;
+              }
+            }}
+            className="shrink-0 bg-white text-blue-700 font-bold px-3 py-1.5 rounded-lg text-[11px] shadow active:scale-95"
           >
             Actualizar
-          </a>
+          </button>
+          <button
+            type="button"
+            onClick={() => setUpdateAvailable(null)}
+            aria-label="Cerrar aviso"
+            className="shrink-0 w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold flex items-center justify-center text-sm"
+          >
+            ✕
+          </button>
         </div>
       )}
       {!isLoggedIn ? (
