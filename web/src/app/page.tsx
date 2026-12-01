@@ -21,8 +21,8 @@ export default function DashboardPage() {
   const [deviceStatusVehicle, setDeviceStatusVehicle] = useState<FleetLiveVehicle | null>(null);
   const [activeHistoryOnMap, setActiveHistoryOnMap] = useState<RouteHistoryData | null>(null);
 
-  // Estado del simulador en vivo
-  const [isSimulating, setIsSimulating] = useState<boolean>(true);
+  // Estado del simulador demo (desactivado por defecto para usar 100% GPS real)
+  const [isSimulating, setIsSimulating] = useState<boolean>(false);
 
   useEffect(() => {
     setIsMounted(true);
@@ -62,6 +62,8 @@ export default function DashboardPage() {
               ...v,
               vehiculo_patente: v.vehiculo_patente || techInfo?.patente || 'SIN ASIGNAR',
               vehiculo_tipo: v.vehiculo_tipo || techInfo?.tipo || 'Vehículo de Flota',
+              // Mientras el chofer tenga turno activo, siempre permanece En Ruta hasta Terminar Turno
+              estado_operativo: v.shift_activo ? 'en_movimiento' : 'fuera_de_turno',
             };
           });
           setVehicles(enriched as FleetLiveVehicle[]);
@@ -83,8 +85,8 @@ export default function DashboardPage() {
 
     fetchInitialData();
 
-    // Sincronización periódica cada 10s para mantener el estado fresco
-    const syncInterval = setInterval(fetchInitialData, 10000);
+    // Sincronización periódica cada 6s para mantener el mapa y telemetría siempre al día
+    const syncInterval = setInterval(fetchInitialData, 6000);
 
     // Suscripción en tiempo real a nuevas ubicaciones, turnos y alertas
     const locationChannel = supabase
@@ -99,7 +101,6 @@ export default function DashboardPage() {
             prev.map((v) => {
               if (v.shift_id === newLoc.shift_id) {
                 matched = true;
-                const isMoving = newLoc.speed > 3.0;
                 return {
                   ...v,
                   lat: newLoc.lat,
@@ -110,7 +111,7 @@ export default function DashboardPage() {
                   battery: newLoc.battery,
                   ultima_ubicacion: newLoc.recorded_at,
                   shift_activo: true,
-                  estado_operativo: isMoving ? 'en_movimiento' : 'detenido',
+                  estado_operativo: 'en_movimiento',
                 };
               }
               return v;

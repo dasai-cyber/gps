@@ -13,7 +13,7 @@ interface FleetMapProps {
 }
 
 const STATUS_COLORS: Record<OperationalState, { bg: string; border: string; text: string; label: string }> = {
-  en_movimiento: { bg: '#10b981', border: '#059669', text: 'text-emerald-700', label: 'En movimiento' },
+  en_movimiento: { bg: '#10b981', border: '#059669', text: 'text-emerald-700', label: 'En ruta' },
   detenido: { bg: '#f59e0b', border: '#d97706', text: 'text-amber-700', label: 'Detenido' },
   sin_senal: { bg: '#ef4444', border: '#dc2626', text: 'text-rose-700', label: 'Sin señal (>2m)' },
   fuera_de_turno: { bg: '#64748b', border: '#475569', text: 'text-slate-700', label: 'Fuera de turno' },

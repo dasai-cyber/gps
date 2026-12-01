@@ -167,7 +167,7 @@ export default function App() {
 
   // Referencias para timers
   const trackingIntervalRef = useRef<any>(null);
-  const lastLocationRef = useRef<{ lat: number; lng: number } | null>(null);
+  const lastLocationRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
 
   // Guardar sesión y turno de forma persistente (Web + Servicio Nativo Android)
   const activateShiftPersistence = async (
@@ -274,6 +274,28 @@ export default function App() {
 
     if (!resolvedDriverId) return;
 
+    // Refrescar patente oficial desde tecnicos (si se actualizó en base de datos)
+    try {
+      const cleanRut = (resolvedDriverRut || '').replace(/[^0-9kK]/g, '').toUpperCase();
+      if (cleanRut) {
+        const { data: tecnicos } = await supabase.from('tecnicos').select('data').limit(100);
+        const match = (tecnicos || []).find((t) => (t.data?.rut || '').replace(/[^0-9kK]/g, '').toUpperCase() === cleanRut);
+        if (match?.data?.patente) {
+          resolvedPatente = match.data.patente.toUpperCase().trim();
+          resolvedTipo = match.data.tipoVehiculo || resolvedTipo;
+          setSelectedPatente(resolvedPatente);
+          setVehiculoTipo(resolvedTipo);
+          localStorage.setItem('gps_driver_session', JSON.stringify({
+            driverId: resolvedDriverId,
+            driverRut: resolvedDriverRut,
+            driverName: resolvedDriverName,
+            selectedPatente: resolvedPatente,
+            vehiculoTipo: resolvedTipo,
+          }));
+        }
+      }
+    } catch (_) {}
+
     // 2. Sincronizar con Supabase (si hay turno abierto en servidor, mantenerlo activo siempre)
     try {
       const { data: openShift, error } = await supabase
@@ -343,7 +365,7 @@ export default function App() {
 
   // Enviar a Supabase o guardar en cola local
   const transmitOrEnqueue = async (point: TelemetryPoint) => {
-    if (point.accuracy > 100.0) return;
+    if (point.accuracy > 500.0) return;
 
     try {
       const net = await Network.getStatus();
@@ -407,22 +429,52 @@ export default function App() {
       };
     }
 
+    const computeMovement = (lat: number, lng: number, rawSpeedMs: number | null, rawHeading: number | null) => {
+      const now = Date.now();
+      let speed = rawSpeedMs && rawSpeedMs > 0.3 ? rawSpeedMs * 3.6 : 0;
+      let heading = rawHeading || 0;
+      const prev = lastLocationRef.current;
+
+      if (prev) {
+        const dLat = ((lat - prev.lat) * Math.PI) / 180;
+        const dLng = ((lng - prev.lng) * Math.PI) / 180;
+        const lat1 = (prev.lat * Math.PI) / 180;
+        const lat2 = (lat * Math.PI) / 180;
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+        const distM = 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        const dtSec = (now - prev.time) / 1000;
+
+        if (distM > 8 && dtSec >= 2 && dtSec <= 120) {
+          if (speed < 1) {
+            const est = (distM / dtSec) * 3.6;
+            if (est <= 160) speed = est;
+          }
+          if (!heading) {
+            const y = Math.sin(dLng) * Math.cos(lat2);
+            const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+            heading = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+          }
+        }
+      }
+      lastLocationRef.current = { lat, lng, time: now };
+      return { speed, heading };
+    };
+
     const capturePosition = async () => {
       try {
         const position = await Geolocation.getCurrentPosition({
           enableHighAccuracy: true,
-          timeout: 10000,
+          timeout: 15000,
+          maximumAge: 5000,
         });
 
         const lat = position.coords.latitude;
         const lng = position.coords.longitude;
         const acc = position.coords.accuracy || 6.0;
-        const speed = position.coords.speed ? Math.max(0, position.coords.speed * 3.6) : 0;
-        const heading = position.coords.heading || 0;
+        const { speed, heading } = computeMovement(lat, lng, position.coords.speed, position.coords.heading);
 
         setGpsAccuracy(acc);
         setSpeedKmh(Math.round(speed));
-        lastLocationRef.current = { lat, lng };
 
         let bat = batteryLevel;
         try {
@@ -450,7 +502,7 @@ export default function App() {
     };
 
     capturePosition();
-    trackingIntervalRef.current = setInterval(capturePosition, 12000);
+    trackingIntervalRef.current = setInterval(capturePosition, 10000);
 
     return () => {
       if (trackingIntervalRef.current) clearInterval(trackingIntervalRef.current);

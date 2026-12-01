@@ -65,15 +65,23 @@ export default function FleetSidebar({
     fuera_de_turno: vehicles.filter((v) => v.estado_operativo === 'fuera_de_turno').length,
   };
 
-  const filteredVehicles = vehicles.filter((v) => {
-    const matchesFilter = activeFilter === 'all' || v.estado_operativo === activeFilter;
-    const query = searchQuery.toLowerCase().trim();
-    const nombre = (v.conductor_nombre || '').toLowerCase();
-    const patente = (v.vehiculo_patente || '').toLowerCase();
-    const rut = (v.conductor_rut || '').toLowerCase();
-    const matchesSearch = nombre.includes(query) || patente.includes(query) || rut.includes(query);
-    return matchesFilter && matchesSearch;
-  });
+  const filteredVehicles = vehicles
+    .filter((v) => {
+      const matchesFilter = activeFilter === 'all' || v.estado_operativo === activeFilter;
+      const query = searchQuery.toLowerCase().trim();
+      const nombre = (v.conductor_nombre || '').toLowerCase();
+      const patente = (v.vehiculo_patente || '').toLowerCase();
+      const rut = (v.conductor_rut || '').toLowerCase();
+      const matchesSearch = nombre.includes(query) || patente.includes(query) || rut.includes(query);
+      return matchesFilter && matchesSearch;
+    })
+    .sort((a, b) => {
+      // Conductores En Ruta siempre primeros en la lista
+      const aActive = a.shift_activo || a.estado_operativo === 'en_movimiento' ? 1 : 0;
+      const bActive = b.shift_activo || b.estado_operativo === 'en_movimiento' ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      return (a.conductor_nombre || '').localeCompare(b.conductor_nombre || '');
+    });
 
   return (
     <aside className="w-96 h-full flex flex-col bg-slate-900 border-r border-slate-800 text-slate-100 z-10 shadow-2xl">
@@ -92,15 +100,15 @@ export default function FleetSidebar({
 
           <button
             onClick={onToggleSimulation}
-            title={isSimulating ? 'Pausar simulación en vivo' : 'Activar simulación en vivo'}
+            title={isSimulating ? 'Volver a GPS real en vivo' : 'Activar simulación de demostración'}
             className={`px-2.5 py-1 text-xs rounded-full font-medium transition-all flex items-center gap-1.5 border ${
               isSimulating
-                ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50 hover:bg-emerald-500/30'
-                : 'bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-700'
+                ? 'bg-amber-500/20 text-amber-400 border-amber-500/50 hover:bg-amber-500/30'
+                : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50 hover:bg-emerald-500/30'
             }`}
           >
-            <span className={`w-2 h-2 rounded-full ${isSimulating ? 'bg-emerald-400 animate-ping' : 'bg-slate-500'}`} />
-            {isSimulating ? 'Simulador Activo' : 'Simular'}
+            <span className={`w-2 h-2 rounded-full ${isSimulating ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400 animate-ping'}`} />
+            {isSimulating ? 'Modo Demo' : 'GPS en Vivo'}
           </button>
         </div>
 

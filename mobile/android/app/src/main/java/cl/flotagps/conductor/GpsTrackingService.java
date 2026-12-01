@@ -47,7 +47,7 @@ public class GpsTrackingService extends Service {
     public static final String PREFS_NAME = "gps_bg_tracking_prefs";
     private static final String CHANNEL_ID = "gps_conductor_turno_channel";
     private static final int NOTIFICATION_ID = 4201;
-    private static final long INTERVAL_MS = 15000L;
+    private static final long INTERVAL_MS = 10000L;
 
     public static final String ACTION_START = "cl.flotagps.conductor.ACTION_START";
     public static final String ACTION_STOP = "cl.flotagps.conductor.ACTION_STOP";
@@ -60,6 +60,9 @@ public class GpsTrackingService extends Service {
     private PowerManager.WakeLock wakeLock;
 
     private volatile Location latestLocation = null;
+    private volatile Location previousSentLocation = null;
+    private volatile long previousSentTimeMs = 0L;
+    private volatile long lastFixWallTimeMs = 0L;
     private boolean isRunning = false;
 
     @Override
@@ -141,13 +144,15 @@ public class GpsTrackingService extends Service {
 
         // Seed inicial con última ubicación conocida del teléfono
         latestLocation = getBestLastKnownLocation();
+        lastFixWallTimeMs = System.currentTimeMillis();
 
         locationListener = new LocationListener() {
             @Override
             public void onLocationChanged(@NonNull Location location) {
                 if (isBetterLocation(location, latestLocation)) {
                     latestLocation = location;
-                    saveLastLocationMetrics(location);
+                    lastFixWallTimeMs = System.currentTimeMillis();
+                    saveLastLocationMetrics(location, -1.0);
                 }
             }
 
@@ -155,11 +160,38 @@ public class GpsTrackingService extends Service {
             public void onStatusChanged(String provider, int status, Bundle extras) {}
 
             @Override
-            public void onProviderEnabled(@NonNull String provider) {}
+            public void onProviderEnabled(@NonNull String provider) {
+                attachLocationListeners();
+            }
 
             @Override
             public void onProviderDisabled(@NonNull String provider) {}
         };
+
+        attachLocationListeners();
+
+        periodicRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!isRunning) return;
+                // Si pasaron más de 25s sin callback GPS nuevo, re-enganchar proveedores automáticamente
+                if (System.currentTimeMillis() - lastFixWallTimeMs > 25000L) {
+                    attachLocationListeners();
+                }
+                sendCurrentLocation();
+                handler.postDelayed(this, INTERVAL_MS);
+            }
+        };
+
+        // Primer envío casi inmediato (2 segundos para dar tiempo al fix)
+        handler.postDelayed(periodicRunnable, 2000L);
+    }
+
+    private void attachLocationListeners() {
+        if (locationManager == null || locationListener == null) return;
+        try {
+            locationManager.removeUpdates(locationListener);
+        } catch (Exception ignored) {}
 
         try {
             boolean hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
@@ -168,7 +200,7 @@ public class GpsTrackingService extends Service {
             if (hasFine && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    10000L,
+                    5000L,
                     0f,
                     locationListener,
                     Looper.getMainLooper()
@@ -177,7 +209,7 @@ public class GpsTrackingService extends Service {
             if ((hasFine || hasCoarse) && locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
-                    12000L,
+                    8000L,
                     0f,
                     locationListener,
                     Looper.getMainLooper()
@@ -186,18 +218,6 @@ public class GpsTrackingService extends Service {
         } catch (Exception e) {
             Log.e(TAG, "Error solicitando actualizaciones de ubicación: " + e.getMessage());
         }
-
-        periodicRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (!isRunning) return;
-                sendCurrentLocation();
-                handler.postDelayed(this, INTERVAL_MS);
-            }
-        };
-
-        // Primer envío casi inmediato (2 segundos para dar tiempo al fix)
-        handler.postDelayed(periodicRunnable, 2000L);
     }
 
     private void stopTrackingInternal() {
@@ -265,9 +285,11 @@ public class GpsTrackingService extends Service {
         return candidate.getAccuracy() <= current.getAccuracy() + 20f;
     }
 
-    private void saveLastLocationMetrics(Location loc) {
+    private void saveLastLocationMetrics(Location loc, double computedSpeedKmh) {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        double speedKmh = loc.hasSpeed() ? Math.max(0.0, loc.getSpeed() * 3.6) : 0.0;
+        double speedKmh = computedSpeedKmh >= 0.0
+            ? computedSpeedKmh
+            : (loc.hasSpeed() ? Math.max(0.0, loc.getSpeed() * 3.6) : 0.0);
         prefs.edit()
             .putFloat("last_lat", (float) loc.getLatitude())
             .putFloat("last_lng", (float) loc.getLongitude())
@@ -322,14 +344,36 @@ public class GpsTrackingService extends Service {
 
         final double lat = loc.getLatitude();
         final double lng = loc.getLongitude();
-        final double speedKmh = loc.hasSpeed() ? Math.max(0.0, loc.getSpeed() * 3.6) : 0.0;
-        final int heading = loc.hasBearing() ? Math.round(loc.getBearing()) : 0;
+        long nowMs = System.currentTimeMillis();
+        double speedKmh = loc.hasSpeed() && loc.getSpeed() > 0.3f ? Math.max(0.0, loc.getSpeed() * 3.6) : 0.0;
+        int heading = loc.hasBearing() ? Math.round(loc.getBearing()) : 0;
+
+        // Si el chip GPS reporta 0 km/h pero el vehículo se desplazó, calcular velocidad y rumbo real
+        if (previousSentLocation != null && previousSentTimeMs > 0L) {
+            float distMeters = previousSentLocation.distanceTo(loc);
+            double deltaSec = (nowMs - previousSentTimeMs) / 1000.0;
+            if (distMeters > 8.0f && deltaSec >= 2.0 && deltaSec <= 120.0) {
+                if (speedKmh < 1.0) {
+                    double estKmh = (distMeters / deltaSec) * 3.6;
+                    if (estKmh <= 160.0) speedKmh = estKmh;
+                }
+                if (heading == 0) {
+                    float b = previousSentLocation.bearingTo(loc);
+                    heading = Math.round((b + 360f) % 360f);
+                }
+            }
+        }
+        previousSentLocation = new Location(loc);
+        previousSentTimeMs = nowMs;
+
+        final double finalSpeedKmh = speedKmh;
+        final int finalHeading = heading;
         final double accuracy = loc.hasAccuracy() ? loc.getAccuracy() : 10.0;
         final int battery = getBatteryPercentage();
         final boolean charging = isCharging();
         final String recordedAt = getIsoNow();
 
-        saveLastLocationMetrics(loc);
+        saveLastLocationMetrics(loc, finalSpeedKmh);
 
         networkExecutor.execute(() -> {
             try {
@@ -337,8 +381,8 @@ public class GpsTrackingService extends Service {
                 point.put("shift_id", shiftId);
                 point.put("lat", lat);
                 point.put("lng", lng);
-                point.put("speed", Math.round(speedKmh * 10.0) / 10.0);
-                point.put("heading", heading);
+                point.put("speed", Math.round(finalSpeedKmh * 10.0) / 10.0);
+                point.put("heading", finalHeading);
                 point.put("accuracy", Math.round(accuracy * 10.0) / 10.0);
                 point.put("battery", battery);
                 point.put("is_charging", charging);
