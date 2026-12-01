@@ -125,7 +125,7 @@ export default function FleetSidebar({
         </div>
 
         {/* Filtros rápidos por estado */}
-        <div className="flex items-center gap-1 mt-3 overflow-x-auto pb-1 scrollbar-none">
+        <div className="flex flex-wrap items-center gap-1.5 mt-3">
           {(['all', 'en_movimiento', 'detenido', 'sin_senal', 'fuera_de_turno'] as const).map((filterKey) => {
             const isActive = activeFilter === filterKey;
             return (

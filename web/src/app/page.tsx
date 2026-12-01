@@ -220,62 +220,69 @@ export default function DashboardPage() {
 
   return (
     <main className="relative flex flex-col md:flex-row w-screen h-[100dvh] overflow-hidden bg-slate-950 font-sans">
-      {/* Barra Lateral de Control y Flota (Full-width en pestaña Flota en móvil, fija 384px en escritorio) */}
-      <div className={`${mobileTab === 'list' ? 'flex' : 'hidden'} md:flex flex-1 md:flex-initial min-h-0 w-full md:w-96 shrink-0`}>
-        <FleetSidebar
-          vehicles={vehicles}
-          selectedVehicleId={selectedVehicleId}
-          onSelectVehicle={handleSelectVehicle}
-          onOpenHistory={(v) => setHistoryVehicle(v)}
-          onOpenDeviceStatus={(v) => setDeviceStatusVehicle(v)}
-          isSimulating={isSimulating}
-          onToggleSimulation={() => setIsSimulating((prev) => !prev)}
-        />
-      </div>
-
-      {/* Área del Mapa en Pantalla Completa */}
-      <section className={`${mobileTab === 'map' ? 'flex' : 'hidden'} md:flex relative flex-1 min-h-0 h-full w-full`}>
-        {/* Cabecera flotante compacta solo en móvil */}
-        <div className="md:hidden absolute top-3 left-3 z-[900] flex items-center gap-2 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-full px-3 py-1.5 shadow-xl pointer-events-auto">
-          <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
-          <span className="text-xs font-bold text-white">GPS Dasai</span>
-          <span className="text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full">
-            {activeRouteCount} en ruta
-          </span>
+      {/* Contenedor principal (en móvil el mapa siempre conserva tamaño real y Flota se superpone) */}
+      <div className="relative flex flex-1 min-h-0 w-full md:flex-row overflow-hidden">
+        {/* Barra Lateral de Control y Flota */}
+        <div
+          className={`${
+            mobileTab === 'list' ? 'flex' : 'hidden'
+          } md:flex absolute inset-0 z-[950] md:static md:z-10 w-full md:w-96 h-full shrink-0`}
+        >
+          <FleetSidebar
+            vehicles={vehicles}
+            selectedVehicleId={selectedVehicleId}
+            onSelectVehicle={handleSelectVehicle}
+            onOpenHistory={(v) => setHistoryVehicle(v)}
+            onOpenDeviceStatus={(v) => setDeviceStatusVehicle(v)}
+            isSimulating={isSimulating}
+            onToggleSimulation={() => setIsSimulating((prev) => !prev)}
+          />
         </div>
 
-        {/* Banner de Alertas en Tiempo Real */}
-        <AlertsBanner
-          alerts={alerts}
-          onAcknowledgeAlert={handleAcknowledgeAlert}
-        />
-
-        {/* Indicador de Trazado Histórico Activo */}
-        {activeHistoryOnMap && (
-          <div className="absolute top-14 md:top-4 left-3 right-3 md:right-auto md:left-4 z-[900] bg-slate-900/90 border border-blue-500/60 rounded-xl px-3.5 py-2 text-white shadow-xl flex items-center justify-between md:justify-start space-x-3 backdrop-blur-sm">
-            <div className="min-w-0">
-              <span className="text-xs font-bold text-blue-400">Trazado Histórico Activo:</span>
-              <p className="text-[11px] text-slate-300 truncate">
-                {activeHistoryOnMap.vehiculo_patente} • {activeHistoryOnMap.conductor_nombre}
-              </p>
-            </div>
-            <button
-              onClick={() => setActiveHistoryOnMap(null)}
-              className="shrink-0 text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-500 rounded font-medium text-white transition-colors"
-            >
-              Volver
-            </button>
+        {/* Área del Mapa en Pantalla Completa (siempre montada y con dimensiones reales) */}
+        <section className="relative flex flex-1 min-h-0 h-full w-full">
+          {/* Cabecera flotante compacta solo en móvil */}
+          <div className="md:hidden absolute top-3 left-3 z-[900] flex items-center gap-2 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-full px-3 py-1.5 shadow-xl pointer-events-auto">
+            <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
+            <span className="text-xs font-bold text-white">GPS Dasai</span>
+            <span className="text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full">
+              {activeRouteCount} en ruta
+            </span>
           </div>
-        )}
 
-        {/* Componente del Mapa con Leaflet */}
-        <FleetMapDynamic
-          vehicles={vehicles}
-          selectedVehicleId={selectedVehicleId}
-          onSelectVehicle={handleSelectVehicle}
-          activeHistory={activeHistoryOnMap}
-        />
-      </section>
+          {/* Banner de Alertas en Tiempo Real */}
+          <AlertsBanner
+            alerts={alerts}
+            onAcknowledgeAlert={handleAcknowledgeAlert}
+          />
+
+          {/* Indicador de Trazado Histórico Activo */}
+          {activeHistoryOnMap && (
+            <div className="absolute top-14 md:top-4 left-3 right-3 md:right-auto md:left-4 z-[900] bg-slate-900/90 border border-blue-500/60 rounded-xl px-3.5 py-2 text-white shadow-xl flex items-center justify-between md:justify-start space-x-3 backdrop-blur-sm">
+              <div className="min-w-0">
+                <span className="text-xs font-bold text-blue-400">Trazado Histórico Activo:</span>
+                <p className="text-[11px] text-slate-300 truncate">
+                  {activeHistoryOnMap.vehiculo_patente} • {activeHistoryOnMap.conductor_nombre}
+                </p>
+              </div>
+              <button
+                onClick={() => setActiveHistoryOnMap(null)}
+                className="shrink-0 text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-500 rounded font-medium text-white transition-colors"
+              >
+                Volver
+              </button>
+            </div>
+          )}
+
+          {/* Componente del Mapa con Leaflet */}
+          <FleetMapDynamic
+            vehicles={vehicles}
+            selectedVehicleId={selectedVehicleId}
+            onSelectVehicle={handleSelectVehicle}
+            activeHistory={activeHistoryOnMap}
+          />
+        </section>
+      </div>
 
       {/* Barra de Navegación Inferior solo en Celulares */}
       <nav className="md:hidden shrink-0 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-3 py-2 flex items-center gap-2 z-[1000]">

@@ -184,22 +184,33 @@ export default function FleetMap({
     });
   }, [vehicles, selectedVehicleId, onSelectVehicle]);
 
-  // Centrar cuando cambia la selección
+  // Centrar cuando cambia la selección (seguro ante cambios de tamaño móvil)
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !selectedVehicleId) return;
 
     const targetVehicle = vehicles.find((v) => v.driver_id === selectedVehicleId);
-    if (targetVehicle) {
-      map.flyTo([targetVehicle.lat, targetVehicle.lng], 15, {
-        duration: 1.2,
-      });
+    if (!targetVehicle || !Number.isFinite(targetVehicle.lat) || !Number.isFinite(targetVehicle.lng)) return;
 
-      const targetMarker = markersRef.current[selectedVehicleId];
-      if (targetMarker) {
-        targetMarker.openPopup();
+    const frameId = requestAnimationFrame(() => {
+      try {
+        map.invalidateSize(false);
+        const size = map.getSize();
+        if (size.x > 0 && size.y > 0) {
+          map.setView([targetVehicle.lat, targetVehicle.lng], Math.max(map.getZoom(), 15), {
+            animate: true,
+          });
+        }
+        const targetMarker = markersRef.current[selectedVehicleId];
+        if (targetMarker) {
+          targetMarker.openPopup();
+        }
+      } catch (err) {
+        console.warn('No se pudo centrar el mapa en el vehículo:', err);
       }
-    }
+    });
+
+    return () => cancelAnimationFrame(frameId);
   }, [selectedVehicleId, vehicles]);
 
   // Dibujar Historial de Ruta (Polyline + Paradas)
