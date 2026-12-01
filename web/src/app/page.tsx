@@ -1,11 +1,12 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { Map as MapIcon, Users, Radio } from 'lucide-react';
+import { Map as MapIcon, Users, Radio, RotateCw } from 'lucide-react';
 import FleetMapDynamic from '@/components/Map/FleetMapDynamic';
 import FleetSidebar from '@/components/Sidebar/FleetSidebar';
 import RouteHistoryModal from '@/components/History/RouteHistoryModal';
 import DeviceStatusDrawer from '@/components/DeviceStatus/DeviceStatusDrawer';
+import VueltasReportModal from '@/components/Vueltas/VueltasReportModal';
 import AlertsBanner from '@/components/Alerts/AlertsBanner';
 import { FleetLiveVehicle, RouteHistoryData, AlertItem } from '@/types/fleet';
 import { INITIAL_FLEET_VEHICLES, INITIAL_ALERTS } from '@/lib/mockData';
@@ -21,6 +22,8 @@ export default function DashboardPage() {
   const [historyVehicle, setHistoryVehicle] = useState<FleetLiveVehicle | null>(null);
   const [deviceStatusVehicle, setDeviceStatusVehicle] = useState<FleetLiveVehicle | null>(null);
   const [activeHistoryOnMap, setActiveHistoryOnMap] = useState<RouteHistoryData | null>(null);
+  const [isVueltasOpen, setIsVueltasOpen] = useState<boolean>(false);
+  const [vueltasFilterDriverId, setVueltasFilterDriverId] = useState<string | null>(null);
 
   // Estado del simulador demo (desactivado por defecto para usar 100% GPS real)
   const [isSimulating, setIsSimulating] = useState<boolean>(false);
@@ -57,16 +60,42 @@ export default function DashboardPage() {
           });
         }
 
+        // Cargar vueltas y SG del día de hoy (hora Chile)
+        const vueltasByDriver = new Map<string, { vueltas: number; sg: number }>();
+        try {
+          const todayCl = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/Santiago',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(new Date());
+          const { data: vueltasData } = await supabase!
+            .from('shift_vueltas')
+            .select('driver_id, cantidad_sg')
+            .eq('fecha', todayCl);
+          if (vueltasData) {
+            vueltasData.forEach((r: any) => {
+              const cur = vueltasByDriver.get(r.driver_id) || { vueltas: 0, sg: 0 };
+              cur.vueltas += 1;
+              cur.sg += Number(r.cantidad_sg || 0);
+              vueltasByDriver.set(r.driver_id, cur);
+            });
+          }
+        } catch (_) {}
+
         if (!error && data && data.length > 0) {
           const enriched = data.map((v) => {
             const cleanRut = (v.conductor_rut || '').replace(/[^0-9kK]/g, '').toUpperCase();
             const techInfo = plateByRut.get(cleanRut);
+            const vStats = vueltasByDriver.get(v.driver_id);
             return {
               ...v,
               vehiculo_patente: v.vehiculo_patente || techInfo?.patente || 'SIN ASIGNAR',
               vehiculo_tipo: v.vehiculo_tipo || techInfo?.tipo || 'Vehículo de Flota',
               // Mientras el chofer tenga turno activo, siempre permanece En Ruta hasta Terminar Turno
               estado_operativo: v.shift_activo ? 'en_movimiento' : 'fuera_de_turno',
+              vueltas_hoy: vStats?.vueltas || 0,
+              sg_hoy: vStats?.sg || 0,
             };
           });
           setVehicles(enriched as FleetLiveVehicle[]);
@@ -129,6 +158,13 @@ export default function DashboardPage() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'shifts' },
+        () => {
+          fetchInitialData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'shift_vueltas' },
         () => {
           fetchInitialData();
         }
@@ -234,6 +270,10 @@ export default function DashboardPage() {
             onSelectVehicle={handleSelectVehicle}
             onOpenHistory={(v) => setHistoryVehicle(v)}
             onOpenDeviceStatus={(v) => setDeviceStatusVehicle(v)}
+            onOpenVueltas={(driverId) => {
+              setVueltasFilterDriverId(driverId || null);
+              setIsVueltasOpen(true);
+            }}
             isSimulating={isSimulating}
             onToggleSimulation={() => setIsSimulating((prev) => !prev)}
           />
@@ -285,22 +325,22 @@ export default function DashboardPage() {
       </div>
 
       {/* Barra de Navegación Inferior solo en Celulares */}
-      <nav className="md:hidden shrink-0 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-3 py-2 flex items-center gap-2 z-[1000]">
+      <nav className="md:hidden shrink-0 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-2.5 py-2 flex items-center gap-1.5 z-[1000]">
         <button
           onClick={() => setMobileTab('map')}
-          className={`flex-1 py-2.5 rounded-xl font-semibold text-xs flex items-center justify-center gap-2 transition-all ${
+          className={`flex-1 py-2.5 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all ${
             mobileTab === 'map'
               ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
               : 'bg-slate-800/70 text-slate-400 hover:text-white'
           }`}
         >
           <MapIcon className="w-4 h-4" />
-          <span>Mapa en Vivo</span>
+          <span>Mapa</span>
         </button>
 
         <button
           onClick={() => setMobileTab('list')}
-          className={`flex-1 py-2.5 rounded-xl font-semibold text-xs flex items-center justify-center gap-2 transition-all ${
+          className={`flex-1 py-2.5 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all ${
             mobileTab === 'list'
               ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
               : 'bg-slate-800/70 text-slate-400 hover:text-white'
@@ -314,7 +354,26 @@ export default function DashboardPage() {
             {activeRouteCount}
           </span>
         </button>
+
+        <button
+          onClick={() => {
+            setVueltasFilterDriverId(null);
+            setIsVueltasOpen(true);
+          }}
+          className="flex-1 py-2.5 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all bg-indigo-600/20 text-indigo-300 border border-indigo-500/40 hover:bg-indigo-600/30"
+        >
+          <RotateCw className="w-4 h-4" />
+          <span>Vueltas/SG</span>
+        </button>
       </nav>
+
+      {/* Modal de Control Diario de Vueltas y SG */}
+      <VueltasReportModal
+        isOpen={isVueltasOpen}
+        onClose={() => setIsVueltasOpen(false)}
+        vehicles={vehicles}
+        initialDriverId={vueltasFilterDriverId}
+      />
 
       {/* Modal de Historial y Exportación a Excel */}
       <RouteHistoryModal

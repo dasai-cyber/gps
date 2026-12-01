@@ -147,6 +147,10 @@ export default function FleetMap({
               <span class="font-medium ${(vehicle.battery ?? 100) < 20 ? 'text-red-600 font-bold' : 'text-slate-700'}">${vehicle.battery ?? 100}%</span>
             </div>
             <div class="flex justify-between">
+              <span class="text-slate-500">Vueltas hoy:</span>
+              <span class="font-bold text-indigo-700">${vehicle.vueltas_hoy || 0} vueltas • ${vehicle.sg_hoy || 0} SG</span>
+            </div>
+            <div class="flex justify-between">
               <span class="text-slate-500">Último reporte:</span>
               <span class="text-slate-600">${formatRelativeTime(vehicle.ultima_ubicacion)}</span>
             </div>

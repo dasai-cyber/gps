@@ -94,6 +94,20 @@ export interface FleetLiveVehicle {
   gps_enabled?: boolean;
   ultimo_heartbeat?: string;
   estado_operativo: OperationalState;
+  vueltas_hoy?: number;
+  sg_hoy?: number;
+}
+
+export interface ShiftVueltaItem {
+  id: string;
+  shift_id: string;
+  driver_id: string;
+  patente: string;
+  numero_vuelta: number;
+  cantidad_sg: number;
+  observacion?: string;
+  fecha: string;
+  created_at: string;
 }
 
 export interface HistoricalStop {

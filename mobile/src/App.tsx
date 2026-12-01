@@ -16,7 +16,12 @@ import {
   Play, 
   Square, 
   Truck, 
-  ShieldAlert
+  ShieldAlert,
+  Package,
+  Plus,
+  Trash2,
+  RotateCw,
+  CheckCircle2
 } from 'lucide-react';
 import logoImg from './assets/logo.png';
 
@@ -80,6 +85,17 @@ interface StoredShift {
   driverId: string;
   patente: string;
   startedAt: string;
+}
+
+interface ShiftVuelta {
+  id: string;
+  shift_id: string;
+  driver_id: string;
+  patente: string;
+  numero_vuelta: number;
+  cantidad_sg: number;
+  observacion?: string;
+  created_at: string;
 }
 
 function readStoredJSON<T>(key: string): T | null {
@@ -166,6 +182,13 @@ export default function App() {
   const [showBatteryGuide, setShowBatteryGuide] = useState(false);
   const [selectedBrand, setSelectedBrand] = useState<'samsung' | 'xiaomi' | 'huawei' | 'motorola'>('samsung');
   const [updateAvailable, setUpdateAvailable] = useState<{ versionName: string; apkUrl: string; notes?: string } | null>(null);
+
+  // Control de Vueltas y SG del Turno
+  const [vueltas, setVueltas] = useState<ShiftVuelta[]>([]);
+  const [sgInput, setSgInput] = useState<string>('');
+  const [obsInput, setObsInput] = useState<string>('');
+  const [savingVuelta, setSavingVuelta] = useState<boolean>(false);
+  const [vueltaFeedback, setVueltaFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Referencias para timers
   const trackingIntervalRef = useRef<any>(null);
@@ -776,9 +799,102 @@ export default function App() {
     }
   };
 
+  // Cargar vueltas registradas en el turno activo
+  const loadShiftVueltas = async (shiftIdToLoad: string) => {
+    try {
+      const { data, error } = await supabase
+        .from('shift_vueltas')
+        .select('*')
+        .eq('shift_id', shiftIdToLoad)
+        .order('numero_vuelta', { ascending: true });
+      if (!error && data) {
+        setVueltas(data as ShiftVuelta[]);
+      }
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    if (isShiftActive && activeShiftId) {
+      loadShiftVueltas(activeShiftId);
+    } else {
+      setVueltas([]);
+    }
+  }, [isShiftActive, activeShiftId]);
+
+  const handleAddVuelta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setVueltaFeedback(null);
+
+    if (!activeShiftId || !driverId) {
+      setVueltaFeedback({ type: 'err', text: 'Primero debes iniciar tu turno.' });
+      return;
+    }
+
+    const sgNum = parseInt(sgInput, 10);
+    if (Number.isNaN(sgNum) || sgNum < 0) {
+      setVueltaFeedback({ type: 'err', text: 'Ingresa una cantidad válida de SG.' });
+      return;
+    }
+
+    const nextVueltaNum = vueltas.length > 0
+      ? Math.max(...vueltas.map((v) => v.numero_vuelta)) + 1
+      : 1;
+
+    setSavingVuelta(true);
+    try {
+      const { data, error } = await supabase
+        .from('shift_vueltas')
+        .insert({
+          shift_id: activeShiftId,
+          driver_id: driverId,
+          patente: selectedPatente.toUpperCase().trim() || 'SIN ASIGNAR',
+          numero_vuelta: nextVueltaNum,
+          cantidad_sg: sgNum,
+          observacion: obsInput.trim(),
+        })
+        .select('*')
+        .single();
+
+      if (error || !data) {
+        setVueltaFeedback({
+          type: 'err',
+          text: 'No se pudo guardar la vuelta. Verifica conexión o avisa a central.',
+        });
+      } else {
+        setVueltas((prev) => [...prev, data as ShiftVuelta]);
+        setSgInput('');
+        setObsInput('');
+        setVueltaFeedback({
+          type: 'ok',
+          text: `Vuelta #${nextVueltaNum} guardada (${sgNum} SG)`,
+        });
+        setTimeout(() => setVueltaFeedback(null), 3500);
+      }
+    } catch (err: any) {
+      setVueltaFeedback({ type: 'err', text: 'Error de red al guardar vuelta.' });
+    } finally {
+      setSavingVuelta(false);
+    }
+  };
+
+  const handleDeleteVuelta = async (vuelta: ShiftVuelta) => {
+    if (!window.confirm(`¿Eliminar Vuelta #${vuelta.numero_vuelta} (${vuelta.cantidad_sg} SG)?`)) return;
+    try {
+      const { error } = await supabase.from('shift_vueltas').delete().eq('id', vuelta.id);
+      if (!error) {
+        setVueltas((prev) => prev.filter((v) => v.id !== vuelta.id));
+      }
+    } catch (_) {}
+  };
+
+  const totalSgTurno = vueltas.reduce((acc, v) => acc + (v.cantidad_sg || 0), 0);
+
   // Terminar Turno (ÚNICA forma de cerrar el turno y detener el rastreo en segundo plano)
   const handleStopShift = async () => {
-    if (!window.confirm('¿Seguro que deseas finalizar el turno? El rastreo se detendrá inmediatamente.')) {
+    const resumen = vueltas.length > 0
+      ? `\n\nResumen del turno: ${vueltas.length} ${vueltas.length === 1 ? 'vuelta' : 'vueltas'} y ${totalSgTurno} SG registrados.`
+      : '\n\n(No registraste vueltas en este turno todavía.)';
+    if (!window.confirm(`¿Seguro que deseas finalizar el turno? El rastreo se detendrá inmediatamente.${resumen}`)) {
       return;
     }
 
@@ -978,6 +1094,128 @@ export default function App() {
               </div>
             </div>
           </div>
+
+          {/* Control de Vueltas y SG por Vuelta (visible durante el turno activo) */}
+          {isShiftActive && (
+            <div className="p-4 bg-slate-900 border border-indigo-500/40 rounded-2xl shadow-lg space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center">
+                    <RotateCw className="w-4 h-4 text-indigo-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-bold text-white leading-tight">Vueltas y SG del Turno</h3>
+                    <p className="text-[10px] text-slate-400">Registra cada vuelta que realizas</p>
+                  </div>
+                </div>
+                <span className="text-[11px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 px-2.5 py-1 rounded-full">
+                  {vueltas.length} {vueltas.length === 1 ? 'vuelta' : 'vueltas'} • {totalSgTurno} SG
+                </span>
+              </div>
+
+              <form onSubmit={handleAddVuelta} className="space-y-2.5 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span className="font-semibold text-indigo-300">
+                    Nueva Vuelta #{vueltas.length > 0 ? Math.max(...vueltas.map((v) => v.numero_vuelta)) + 1 : 1}
+                  </span>
+                  <span>Patente: {finalDisplayPatente}</span>
+                </div>
+
+                <div className="grid grid-cols-5 gap-2">
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-semibold text-slate-400 mb-1">Cantidad SG</label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={999}
+                      value={sgInput}
+                      onChange={(e) => setSgInput(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Ej: 25"
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm font-bold focus:border-indigo-500 focus:outline-none"
+                      required
+                    />
+                  </div>
+                  <div className="col-span-3">
+                    <label className="block text-[10px] font-semibold text-slate-400 mb-1">Nota (opcional)</label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={obsInput}
+                      onChange={(e) => setObsInput(e.target.value)}
+                      placeholder="Ej: Comuna / cliente"
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {vueltaFeedback && (
+                  <div className={`px-3 py-2 rounded-lg text-[11px] font-medium flex items-center gap-1.5 ${
+                    vueltaFeedback.type === 'ok'
+                      ? 'bg-emerald-950/70 border border-emerald-700/60 text-emerald-300'
+                      : 'bg-red-950/70 border border-red-700/60 text-red-300'
+                  }`}>
+                    {vueltaFeedback.type === 'ok' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{vueltaFeedback.text}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={savingVuelta || !sgInput}
+                  className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>
+                    {savingVuelta
+                      ? 'Guardando...'
+                      : `Registrar Vuelta #${vueltas.length > 0 ? Math.max(...vueltas.map((v) => v.numero_vuelta)) + 1 : 1}`}
+                  </span>
+                </button>
+              </form>
+
+              {vueltas.length > 0 && (
+                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                  {vueltas.map((v) => (
+                    <div
+                      key={v.id}
+                      className="flex items-center justify-between bg-slate-950/80 border border-slate-800/80 rounded-xl px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="shrink-0 font-mono font-bold text-[11px] bg-indigo-950 text-indigo-300 border border-indigo-800/70 px-2 py-0.5 rounded-md">
+                          V{v.numero_vuelta}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-white flex items-center gap-1.5">
+                            <Package className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <span>{v.cantidad_sg} SG</span>
+                            <span className="text-[10px] font-normal text-slate-500">
+                              • {new Date(v.created_at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </div>
+                          {v.observacion && (
+                            <p className="text-[10px] text-slate-400 truncate">{v.observacion}</p>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteVuelta(v)}
+                        className="p-1.5 text-slate-500 hover:text-red-400 transition-colors shrink-0"
+                        title="Eliminar vuelta"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Grilla de Telemetría */}
           <div className="grid grid-cols-2 gap-2.5">

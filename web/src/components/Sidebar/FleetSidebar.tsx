@@ -14,7 +14,9 @@ import {
   WifiOff, 
   Smartphone, 
   FileSpreadsheet, 
-  Radio
+  Radio,
+  RotateCw,
+  Package
 } from 'lucide-react';
 
 interface FleetSidebarProps {
@@ -23,6 +25,7 @@ interface FleetSidebarProps {
   onSelectVehicle: (driverId: string) => void;
   onOpenHistory: (vehicle: FleetLiveVehicle) => void;
   onOpenDeviceStatus: (vehicle: FleetLiveVehicle) => void;
+  onOpenVueltas: (driverId?: string | null) => void;
   isSimulating: boolean;
   onToggleSimulation: () => void;
 }
@@ -51,6 +54,7 @@ export default function FleetSidebar({
   onSelectVehicle,
   onOpenHistory,
   onOpenDeviceStatus,
+  onOpenVueltas,
   isSimulating,
   onToggleSimulation,
 }: FleetSidebarProps) {
@@ -98,18 +102,29 @@ export default function FleetSidebar({
             </div>
           </div>
 
-          <button
-            onClick={onToggleSimulation}
-            title={isSimulating ? 'Volver a GPS real en vivo' : 'Activar simulación de demostración'}
-            className={`px-2.5 py-1 text-xs rounded-full font-medium transition-all flex items-center gap-1.5 border ${
-              isSimulating
-                ? 'bg-amber-500/20 text-amber-400 border-amber-500/50 hover:bg-amber-500/30'
-                : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50 hover:bg-emerald-500/30'
-            }`}
-          >
-            <span className={`w-2 h-2 rounded-full ${isSimulating ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400 animate-ping'}`} />
-            {isSimulating ? 'Modo Demo' : 'GPS en Vivo'}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => onOpenVueltas(null)}
+              title="Ver reporte diario de vueltas y SG"
+              className="px-2.5 py-1 text-xs rounded-full font-semibold transition-all flex items-center gap-1 border bg-indigo-600/20 text-indigo-300 border-indigo-500/50 hover:bg-indigo-600/35"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span>Vueltas</span>
+            </button>
+
+            <button
+              onClick={onToggleSimulation}
+              title={isSimulating ? 'Volver a GPS real en vivo' : 'Activar simulación de demostración'}
+              className={`px-2.5 py-1 text-xs rounded-full font-medium transition-all flex items-center gap-1.5 border ${
+                isSimulating
+                  ? 'bg-amber-500/20 text-amber-400 border-amber-500/50 hover:bg-amber-500/30'
+                  : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50 hover:bg-emerald-500/30'
+              }`}
+            >
+              <span className={`w-2 h-2 rounded-full ${isSimulating ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400 animate-ping'}`} />
+              {isSimulating ? 'Demo' : 'En Vivo'}
+            </button>
+          </div>
         </div>
 
         {/* Buscador */}
@@ -233,30 +248,48 @@ export default function FleetSidebar({
                 </div>
 
                 {/* Acciones de Tarjeta */}
-                <div className="flex items-center justify-end gap-2 mt-2.5 pt-2 border-t border-slate-800/60">
+                <div className="flex items-center justify-between gap-2 mt-2.5 pt-2 border-t border-slate-800/60">
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      onOpenDeviceStatus(vehicle);
+                      onOpenVueltas(vehicle.driver_id);
                     }}
-                    className="p-1 text-slate-400 hover:text-white hover:bg-slate-700/60 rounded text-[11px] flex items-center gap-1 transition-colors"
-                    title="Diagnóstico de dispositivo y batería"
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 border transition-colors ${
+                      (vehicle.vueltas_hoy || 0) > 0
+                        ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40 hover:bg-indigo-500/30'
+                        : 'bg-slate-800/60 text-slate-400 border-slate-700/60 hover:text-slate-200'
+                    }`}
+                    title="Ver vueltas y SG registrados hoy"
                   >
-                    <Smartphone className="w-3.5 h-3.5" />
-                    <span>Dispositivo</span>
+                    <Package className="w-3 h-3" />
+                    <span>{vehicle.vueltas_hoy || 0} v. • {vehicle.sg_hoy || 0} SG</span>
                   </button>
 
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenHistory(vehicle);
-                    }}
-                    className="p-1 px-2 text-blue-400 hover:text-blue-300 hover:bg-blue-900/40 rounded text-[11px] font-medium flex items-center gap-1 transition-colors"
-                    title="Ver historial de ruta y paradas"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5" />
-                    <span>Historial</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenDeviceStatus(vehicle);
+                      }}
+                      className="p-1 text-slate-400 hover:text-white hover:bg-slate-700/60 rounded text-[11px] flex items-center gap-1 transition-colors"
+                      title="Diagnóstico de dispositivo y batería"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      <span>Dispositivo</span>
+                    </button>
+
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenHistory(vehicle);
+                      }}
+                      className="p-1 px-2 text-blue-400 hover:text-blue-300 hover:bg-blue-900/40 rounded text-[11px] font-medium flex items-center gap-1 transition-colors"
+                      title="Ver historial de ruta y paradas"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Historial</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );
