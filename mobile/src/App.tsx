@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import { Network } from '@capacitor/network';
 import { Device } from '@capacitor/device';
@@ -19,9 +20,75 @@ import {
 } from 'lucide-react';
 import logoImg from './assets/logo.png';
 
+interface GpsBackgroundPlugin {
+  saveSession(options: {
+    driverId: string;
+    driverRut: string;
+    driverName: string;
+    patente: string;
+    vehiculoTipo: string;
+  }): Promise<void>;
+  clearSession(): Promise<void>;
+  startTracking(options: {
+    shiftId: string;
+    patente: string;
+    supabaseUrl: string;
+    supabaseKey: string;
+    driverId: string;
+    driverRut: string;
+    driverName: string;
+    vehiculoTipo: string;
+  }): Promise<{ started: boolean; shiftId: string }>;
+  stopTracking(): Promise<{ stopped: boolean }>;
+  getState(): Promise<{
+    isActive: boolean;
+    shiftId: string;
+    driverId: string;
+    driverRut: string;
+    driverName: string;
+    patente: string;
+    vehiculoTipo: string;
+    lastSpeed: number;
+    lastAccuracy: number;
+    lastBattery: number;
+    lastSentTime: string;
+    pendingCount: number;
+  }>;
+}
+
+const GpsBackground = registerPlugin<GpsBackgroundPlugin>('GpsBackground');
+const HAS_NATIVE_BG_SERVICE =
+  Capacitor.isNativePlatform() &&
+  Capacitor.getPlatform() === 'android' &&
+  Capacitor.isPluginAvailable('GpsBackground');
+
 const SUPABASE_URL = 'https://leywfiyfluizgkhjxtxl.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_voRcDIR5lq7u9Wv6Sv86-Q_r2lhk8N-';
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+interface StoredSession {
+  driverId: string;
+  driverRut: string;
+  driverName: string;
+  selectedPatente: string;
+  vehiculoTipo: string;
+}
+
+interface StoredShift {
+  shiftId: string;
+  driverId: string;
+  patente: string;
+  startedAt: string;
+}
+
+function readStoredJSON<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
 
 interface TelemetryPoint {
   shift_id: string;
@@ -67,19 +134,23 @@ function formatRutInput(val: string): string {
 }
 
 export default function App() {
+  // Hidratación síncrona desde localStorage (cero parpadeo de Login o "Iniciar Turno" al reabrir)
+  const initialSession = readStoredJSON<StoredSession>('gps_driver_session');
+  const initialShift = readStoredJSON<StoredShift>('gps_active_shift');
+
   // Estado de Sesión
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [driverRut, setDriverRut] = useState('');
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => Boolean(initialSession?.driverId && initialSession?.driverRut));
+  const [driverRut, setDriverRut] = useState<string>(() => initialSession?.driverRut || '');
   const [driverPin, setDriverPin] = useState('');
-  const [driverName, setDriverName] = useState('Juan Carlos Pérez');
-  const [driverId, setDriverId] = useState('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+  const [driverName, setDriverName] = useState<string>(() => initialSession?.driverName || 'Conductor');
+  const [driverId, setDriverId] = useState<string>(() => initialSession?.driverId || '');
   const [loginError, setLoginError] = useState('');
 
   // Estado de Turno y Vehículos (Patente fija asignada por sistema)
-  const [isShiftActive, setIsShiftActive] = useState(false);
-  const [activeShiftId, setActiveShiftId] = useState<string | null>(null);
-  const [selectedPatente, setSelectedPatente] = useState('');
-  const [vehiculoTipo, setVehiculoTipo] = useState('Vehículo de Flota');
+  const [isShiftActive, setIsShiftActive] = useState<boolean>(() => Boolean(initialShift?.shiftId));
+  const [activeShiftId, setActiveShiftId] = useState<string | null>(() => initialShift?.shiftId || null);
+  const [selectedPatente, setSelectedPatente] = useState<string>(() => initialSession?.selectedPatente || initialShift?.patente || '');
+  const [vehiculoTipo, setVehiculoTipo] = useState<string>(() => initialSession?.vehiculoTipo || 'Vehículo de Flota');
 
   // Telemetría & Diagnóstico
   const [gpsAccuracy, setGpsAccuracy] = useState<number>(5.2);
@@ -98,13 +169,154 @@ export default function App() {
   const trackingIntervalRef = useRef<any>(null);
   const lastLocationRef = useRef<{ lat: number; lng: number } | null>(null);
 
-  // Inicialización de red, cola local y restauración de sesión activa
+  // Guardar sesión y turno de forma persistente (Web + Servicio Nativo Android)
+  const activateShiftPersistence = async (
+    shiftId: string,
+    meta: { driverId: string; driverRut: string; driverName: string; patente: string; vehiculoTipo: string }
+  ) => {
+    const shiftRecord: StoredShift = {
+      shiftId,
+      driverId: meta.driverId,
+      patente: meta.patente,
+      startedAt: new Date().toISOString(),
+    };
+    localStorage.setItem('gps_active_shift', JSON.stringify(shiftRecord));
+    setActiveShiftId(shiftId);
+    setIsShiftActive(true);
+
+    if (HAS_NATIVE_BG_SERVICE) {
+      try {
+        await GpsBackground.startTracking({
+          shiftId,
+          patente: meta.patente,
+          supabaseUrl: SUPABASE_URL,
+          supabaseKey: SUPABASE_KEY,
+          driverId: meta.driverId,
+          driverRut: meta.driverRut,
+          driverName: meta.driverName,
+          vehiculoTipo: meta.vehiculoTipo,
+        });
+      } catch (e) {
+        console.warn('No se pudo iniciar servicio nativo:', e);
+      }
+    }
+  };
+
+  const clearShiftPersistence = async () => {
+    localStorage.removeItem('gps_active_shift');
+    setIsShiftActive(false);
+    setActiveShiftId(null);
+    setSpeedKmh(0);
+
+    if (HAS_NATIVE_BG_SERVICE) {
+      try {
+        await GpsBackground.stopTracking();
+      } catch (_) {}
+    }
+  };
+
+  // Verificar y sincronizar turno activo contra almacenamiento nativo + Supabase
+  const syncActiveShift = async () => {
+    let resolvedDriverId = readStoredJSON<StoredSession>('gps_driver_session')?.driverId || driverId;
+    let resolvedDriverRut = readStoredJSON<StoredSession>('gps_driver_session')?.driverRut || driverRut;
+    let resolvedDriverName = readStoredJSON<StoredSession>('gps_driver_session')?.driverName || driverName;
+    let resolvedPatente = readStoredJSON<StoredSession>('gps_driver_session')?.selectedPatente || selectedPatente;
+    let resolvedTipo = readStoredJSON<StoredSession>('gps_driver_session')?.vehiculoTipo || vehiculoTipo;
+    let localShift = readStoredJSON<StoredShift>('gps_active_shift');
+
+    // 1. Restaurar desde SharedPreferences nativo de Android (sobrevive limpieza de WebView)
+    if (HAS_NATIVE_BG_SERVICE) {
+      try {
+        const nativeState = await GpsBackground.getState();
+        if (nativeState.driverId && nativeState.driverRut) {
+          resolvedDriverId = nativeState.driverId;
+          resolvedDriverRut = nativeState.driverRut;
+          resolvedDriverName = nativeState.driverName || resolvedDriverName;
+          resolvedPatente = nativeState.patente || resolvedPatente;
+          resolvedTipo = nativeState.vehiculoTipo || resolvedTipo;
+
+          const restoredSession: StoredSession = {
+            driverId: resolvedDriverId,
+            driverRut: resolvedDriverRut,
+            driverName: resolvedDriverName,
+            selectedPatente: resolvedPatente,
+            vehiculoTipo: resolvedTipo,
+          };
+          localStorage.setItem('gps_driver_session', JSON.stringify(restoredSession));
+          setIsLoggedIn(true);
+          setDriverId(resolvedDriverId);
+          setDriverRut(resolvedDriverRut);
+          setDriverName(resolvedDriverName);
+          setSelectedPatente(resolvedPatente);
+          setVehiculoTipo(resolvedTipo);
+        }
+
+        if (nativeState.isActive && nativeState.shiftId) {
+          localShift = {
+            shiftId: nativeState.shiftId,
+            driverId: resolvedDriverId,
+            patente: resolvedPatente,
+            startedAt: new Date().toISOString(),
+          };
+          localStorage.setItem('gps_active_shift', JSON.stringify(localShift));
+          setActiveShiftId(nativeState.shiftId);
+          setIsShiftActive(true);
+          if (nativeState.lastSentTime && nativeState.lastSentTime !== 'Nunca') {
+            setLastTransmittedTime(nativeState.lastSentTime);
+          }
+          setSpeedKmh(Math.round(nativeState.lastSpeed || 0));
+          setGpsAccuracy(nativeState.lastAccuracy || 5);
+          setBatteryLevel(nativeState.lastBattery || 100);
+          setPendingQueueCount(nativeState.pendingCount || 0);
+        }
+      } catch (_) {}
+    }
+
+    if (!resolvedDriverId) return;
+
+    // 2. Sincronizar con Supabase (si hay turno abierto en servidor, mantenerlo activo siempre)
+    try {
+      const { data: openShift, error } = await supabase
+        .from('shifts')
+        .select('id, vehicle_id, inicio')
+        .eq('driver_id', resolvedDriverId)
+        .is('fin', null)
+        .order('inicio', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!error && openShift?.id) {
+        await activateShiftPersistence(openShift.id, {
+          driverId: resolvedDriverId,
+          driverRut: resolvedDriverRut,
+          driverName: resolvedDriverName,
+          patente: resolvedPatente,
+          vehiculoTipo: resolvedTipo,
+        });
+      } else if (!error && !openShift && localShift?.shiftId) {
+        // Solo cerrar localmente si Supabase confirma explícitamente que ese turno ya tiene fin
+        const { data: specificShift } = await supabase
+          .from('shifts')
+          .select('fin')
+          .eq('id', localShift.shiftId)
+          .maybeSingle();
+        if (specificShift && specificShift.fin) {
+          await clearShiftPersistence();
+        }
+      }
+    } catch (_) {
+      // Si no hay internet, JAMÁS cerrar el turno local
+    }
+  };
+
+  // Inicialización de red, cola local y restauración de sesión/turno activo
   useEffect(() => {
     Network.getStatus().then((status) => setIsOnline(status.connected));
     Network.addListener('networkStatusChange', (status) => {
       setIsOnline(status.connected);
       if (status.connected) {
         flushOfflineQueue();
+        syncActiveShift();
       }
     });
 
@@ -116,37 +328,17 @@ export default function App() {
     const queue = JSON.parse(localStorage.getItem('offline_gps_queue') || '[]');
     setPendingQueueCount(queue.length);
 
-    // Restaurar sesión de conductor persistente
-    const savedSession = localStorage.getItem('gps_driver_session');
-    if (savedSession) {
-      try {
-        const session = JSON.parse(savedSession);
-        if (session.driverId && session.driverRut) {
-          setIsLoggedIn(true);
-          setDriverId(session.driverId);
-          setDriverRut(session.driverRut);
-          setDriverName(session.driverName || 'Conductor');
-          setSelectedPatente(session.selectedPatente || 'SIN ASIGNAR');
-          setVehiculoTipo(session.vehiculoTipo || 'Vehículo de Flota');
+    syncActiveShift();
 
-          // Comprobar de inmediato si hay un turno abierto en Supabase para este chofer
-          supabase
-            .from('shifts')
-            .select('id, vehicle_id, inicio')
-            .eq('driver_id', session.driverId)
-            .is('fin', null)
-            .order('inicio', { ascending: false })
-            .limit(1)
-            .maybeSingle()
-            .then(({ data: openShift }) => {
-              if (openShift) {
-                setActiveShiftId(openShift.id);
-                setIsShiftActive(true);
-              }
-            });
-        }
-      } catch (_) {}
-    }
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncActiveShift();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   // Enviar a Supabase o guardar en cola local
@@ -184,11 +376,35 @@ export default function App() {
     } catch (_) {}
   };
 
-  // Motor de rastreo en segundo plano
+  // Motor de rastreo en segundo plano (Nativo Android o fallback Web)
   useEffect(() => {
     if (!isShiftActive || !activeShiftId) {
       if (trackingIntervalRef.current) clearInterval(trackingIntervalRef.current);
       return;
+    }
+
+    if (HAS_NATIVE_BG_SERVICE) {
+      // En APK Android v1.1+: el servicio nativo GpsTrackingService envía los puntos incluso con app cerrada.
+      // La pantalla solo lee el estado actualizado cada 4 segundos para refrescar los indicadores.
+      const pollNativeMetrics = async () => {
+        try {
+          const st = await GpsBackground.getState();
+          setSpeedKmh(Math.round(st.lastSpeed || 0));
+          setGpsAccuracy(st.lastAccuracy || 5);
+          if (st.lastBattery) setBatteryLevel(st.lastBattery);
+          if (st.lastSentTime && st.lastSentTime !== 'Nunca') {
+            setLastTransmittedTime(st.lastSentTime);
+          }
+          setPendingQueueCount(st.pendingCount || 0);
+        } catch (_) {}
+      };
+
+      pollNativeMetrics();
+      trackingIntervalRef.current = setInterval(pollNativeMetrics, 4000);
+
+      return () => {
+        if (trackingIntervalRef.current) clearInterval(trackingIntervalRef.current);
+      };
     }
 
     const capturePosition = async () => {
@@ -308,14 +524,26 @@ export default function App() {
       setSelectedPatente(assignedPlate);
       setVehiculoTipo(assignedType);
 
-      // Guardar sesión persistente
-      localStorage.setItem('gps_driver_session', JSON.stringify({
+      // Guardar sesión persistente (Web + Nativo Android)
+      const sessionObj: StoredSession = {
         driverId: d.id,
         driverRut,
         driverName: d.nombre,
         selectedPatente: assignedPlate,
         vehiculoTipo: assignedType,
-      }));
+      };
+      localStorage.setItem('gps_driver_session', JSON.stringify(sessionObj));
+      if (HAS_NATIVE_BG_SERVICE) {
+        try {
+          await GpsBackground.saveSession({
+            driverId: d.id,
+            driverRut,
+            driverName: d.nombre,
+            patente: assignedPlate,
+            vehiculoTipo: assignedType,
+          });
+        } catch (_) {}
+      }
 
       // Comprobar de inmediato si ya tiene un turno abierto en Supabase
       const { data: openShift } = await supabase
@@ -328,8 +556,13 @@ export default function App() {
         .maybeSingle();
 
       if (openShift) {
-        setActiveShiftId(openShift.id);
-        setIsShiftActive(true);
+        await activateShiftPersistence(openShift.id, {
+          driverId: d.id,
+          driverRut,
+          driverName: d.nombre,
+          patente: assignedPlate,
+          vehiculoTipo: assignedType,
+        });
       }
 
       setIsLoggedIn(true);
@@ -359,7 +592,7 @@ export default function App() {
         return;
       }
 
-      // Si ya existía un turno abierto sin finalizar en Supabase, reanudarlo
+      // Si ya existía un turno abierto sin finalizar en Supabase, reanudarlo sin duplicar
       const { data: existingShift } = await supabase
         .from('shifts')
         .select('id')
@@ -370,8 +603,13 @@ export default function App() {
         .maybeSingle();
 
       if (existingShift) {
-        setActiveShiftId(existingShift.id);
-        setIsShiftActive(true);
+        await activateShiftPersistence(existingShift.id, {
+          driverId,
+          driverRut,
+          driverName,
+          patente: finalPatente,
+          vehiculoTipo,
+        });
         return;
       }
 
@@ -401,14 +639,19 @@ export default function App() {
         return;
       }
 
-      setActiveShiftId(newShift.id);
-      setIsShiftActive(true);
+      await activateShiftPersistence(newShift.id, {
+        driverId,
+        driverRut,
+        driverName,
+        patente: finalPatente,
+        vehiculoTipo,
+      });
     } catch (err: any) {
       alert('Error iniciando turno: ' + (err?.message || err));
     }
   };
 
-  // Terminar Turno
+  // Terminar Turno (ÚNICA forma de cerrar el turno y detener el rastreo en segundo plano)
   const handleStopShift = async () => {
     if (!window.confirm('¿Seguro que deseas finalizar el turno? El rastreo se detendrá inmediatamente.')) {
       return;
@@ -426,9 +669,22 @@ export default function App() {
     } catch (_) {}
 
     await flushOfflineQueue();
-    setIsShiftActive(false);
-    setActiveShiftId(null);
-    setSpeedKmh(0);
+    await clearShiftPersistence();
+  };
+
+  const handleLogout = async () => {
+    if (isShiftActive) {
+      alert('Tienes un turno activo. Primero presiona "TERMINAR TURNO" antes de cerrar sesión.');
+      return;
+    }
+    localStorage.removeItem('gps_driver_session');
+    localStorage.removeItem('gps_active_shift');
+    if (HAS_NATIVE_BG_SERVICE) {
+      try {
+        await GpsBackground.clearSession();
+      } catch (_) {}
+    }
+    setIsLoggedIn(false);
   };
 
   const finalDisplayPatente = selectedPatente.toUpperCase().trim();
@@ -508,11 +764,7 @@ export default function App() {
                 <HelpCircle className="w-4 h-4" />
               </button>
               <button
-                onClick={() => {
-                  if (isShiftActive) handleStopShift();
-                  localStorage.removeItem('gps_driver_session');
-                  setIsLoggedIn(false);
-                }}
+                onClick={handleLogout}
                 className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
                 title="Cerrar sesión"
               >
@@ -535,7 +787,9 @@ export default function App() {
             </div>
             <p className="text-xs text-slate-300">
               {isShiftActive 
-                ? 'Transmitiendo posición cada 12 segundos con la pantalla bloqueada.' 
+                ? (HAS_NATIVE_BG_SERVICE
+                    ? 'Turno protegido en 2do plano: el GPS sigue activo aunque cierres la app o bloquees el teléfono.'
+                    : 'Transmitiendo posición en vivo. El turno permanecerá abierto hasta presionar Terminar Turno.')
                 : 'Verifique su patente asignada e inicie su turno para comenzar.'}
             </p>
           </div>
@@ -609,8 +863,11 @@ export default function App() {
             </div>
           </div>
 
-          <div className="text-[11px] text-center text-slate-500">
-            Último reporte exitoso: <span className="text-slate-400">{lastTransmittedTime}</span>
+          <div className="text-[11px] text-center text-slate-500 space-y-0.5">
+            <div>Último reporte exitoso: <span className="text-slate-400">{lastTransmittedTime}</span></div>
+            <div className="text-[10px] text-slate-600">
+              v1.1 • {HAS_NATIVE_BG_SERVICE ? 'Servicio 2do Plano Nativo' : 'Modo Web'}
+            </div>
           </div>
 
           <div className="flex-1" />

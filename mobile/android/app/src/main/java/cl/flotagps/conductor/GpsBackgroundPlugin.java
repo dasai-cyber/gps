@@ -1,0 +1,150 @@
+package cl.flotagps.conductor;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Build;
+
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "GpsBackground")
+public class GpsBackgroundPlugin extends Plugin {
+
+    private SharedPreferences getPrefs() {
+        return getContext().getSharedPreferences(GpsTrackingService.PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    @PluginMethod
+    public void saveSession(PluginCall call) {
+        SharedPreferences.Editor ed = getPrefs().edit();
+        ed.putString("driver_id", call.getString("driverId", ""));
+        ed.putString("driver_rut", call.getString("driverRut", ""));
+        ed.putString("driver_name", call.getString("driverName", ""));
+        ed.putString("patente", call.getString("patente", ""));
+        ed.putString("vehiculo_tipo", call.getString("vehiculoTipo", "Vehículo de Flota"));
+        ed.apply();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void clearSession(PluginCall call) {
+        SharedPreferences.Editor ed = getPrefs().edit();
+        ed.remove("driver_id");
+        ed.remove("driver_rut");
+        ed.remove("driver_name");
+        ed.remove("patente");
+        ed.remove("vehiculo_tipo");
+        ed.putBoolean("is_active", false);
+        ed.remove("shift_id");
+        ed.apply();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void startTracking(PluginCall call) {
+        String shiftId = call.getString("shiftId", "");
+        String patente = call.getString("patente", "Vehículo");
+        String supabaseUrl = call.getString("supabaseUrl", "");
+        String supabaseKey = call.getString("supabaseKey", "");
+        String driverId = call.getString("driverId", "");
+        String driverRut = call.getString("driverRut", "");
+        String driverName = call.getString("driverName", "");
+        String vehiculoTipo = call.getString("vehiculoTipo", "Vehículo de Flota");
+
+        if (shiftId == null || shiftId.isEmpty()) {
+            call.reject("shiftId es requerido");
+            return;
+        }
+
+        // Solicitar permiso de notificaciones en Android 13+ para mostrar banner persistente
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                if (getActivity() != null) {
+                    ActivityCompat.requestPermissions(
+                        getActivity(),
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                        9001
+                    );
+                }
+            }
+        }
+
+        SharedPreferences.Editor ed = getPrefs().edit();
+        ed.putBoolean("is_active", true);
+        ed.putString("shift_id", shiftId);
+        ed.putString("patente", patente);
+        ed.putString("supabase_url", supabaseUrl);
+        ed.putString("supabase_key", supabaseKey);
+        if (driverId != null && !driverId.isEmpty()) ed.putString("driver_id", driverId);
+        if (driverRut != null && !driverRut.isEmpty()) ed.putString("driver_rut", driverRut);
+        if (driverName != null && !driverName.isEmpty()) ed.putString("driver_name", driverName);
+        if (vehiculoTipo != null && !vehiculoTipo.isEmpty()) ed.putString("vehiculo_tipo", vehiculoTipo);
+        ed.apply();
+
+        Intent serviceIntent = new Intent(getContext(), GpsTrackingService.class);
+        serviceIntent.setAction(GpsTrackingService.ACTION_START);
+        try {
+            ContextCompat.startForegroundService(getContext(), serviceIntent);
+        } catch (Exception e) {
+            try {
+                getContext().startService(serviceIntent);
+            } catch (Exception ignored) {}
+        }
+
+        JSObject ret = new JSObject();
+        ret.put("started", true);
+        ret.put("shiftId", shiftId);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopTracking(PluginCall call) {
+        SharedPreferences.Editor ed = getPrefs().edit();
+        ed.putBoolean("is_active", false);
+        ed.remove("shift_id");
+        ed.putString("offline_queue", "[]");
+        ed.putInt("pending_count", 0);
+        ed.apply();
+
+        Intent serviceIntent = new Intent(getContext(), GpsTrackingService.class);
+        serviceIntent.setAction(GpsTrackingService.ACTION_STOP);
+        try {
+            getContext().startService(serviceIntent);
+        } catch (Exception ignored) {}
+        try {
+            getContext().stopService(new Intent(getContext(), GpsTrackingService.class));
+        } catch (Exception ignored) {}
+
+        JSObject ret = new JSObject();
+        ret.put("stopped", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getState(PluginCall call) {
+        SharedPreferences prefs = getPrefs();
+        JSObject ret = new JSObject();
+        ret.put("isActive", prefs.getBoolean("is_active", false));
+        ret.put("shiftId", prefs.getString("shift_id", ""));
+        ret.put("driverId", prefs.getString("driver_id", ""));
+        ret.put("driverRut", prefs.getString("driver_rut", ""));
+        ret.put("driverName", prefs.getString("driver_name", ""));
+        ret.put("patente", prefs.getString("patente", ""));
+        ret.put("vehiculoTipo", prefs.getString("vehiculo_tipo", "Vehículo de Flota"));
+        ret.put("lastSpeed", prefs.getFloat("last_speed", 0f));
+        ret.put("lastAccuracy", prefs.getFloat("last_accuracy", 5f));
+        ret.put("lastBattery", prefs.getInt("last_battery", 100));
+        ret.put("lastSentTime", prefs.getString("last_sent_time", "Nunca"));
+        ret.put("pendingCount", prefs.getInt("pending_count", 0));
+        call.resolve(ret);
+    }
+}
