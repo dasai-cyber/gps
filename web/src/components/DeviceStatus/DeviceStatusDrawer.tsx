@@ -29,8 +29,8 @@ export default function DeviceStatusDrawer({
   const isBatteryOptimized = vehicle.ahorro_bateria === 'ignoring_battery_optimizations';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg text-slate-100 shadow-2xl overflow-hidden flex flex-col">
+    <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg max-h-[90dvh] text-slate-100 shadow-2xl overflow-hidden flex flex-col">
         {/* Header */}
         <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950">
           <div className="flex items-center space-x-2">
@@ -54,7 +54,7 @@ export default function DeviceStatusDrawer({
         </div>
 
         {/* Content */}
-        <div className="p-5 space-y-4">
+        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
           {/* Ficha del Dispositivo */}
           <div className="bg-slate-800/60 p-3.5 rounded-xl border border-slate-700/60 space-y-2 text-xs">
             <div className="flex justify-between items-center">

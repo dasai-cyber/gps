@@ -25,7 +25,7 @@ export default function AlertsBanner({ alerts, onAcknowledgeAlert }: AlertsBanne
   if (activeAlerts.length === 0) return null;
 
   return (
-    <div className="absolute top-4 right-4 z-20 max-w-md w-full">
+    <div className="absolute top-14 left-3 right-3 md:left-auto md:top-4 md:right-4 z-[1000] md:max-w-md md:w-full">
       <div className="bg-slate-900/95 backdrop-blur-md border border-red-500/40 rounded-xl shadow-2xl overflow-hidden text-slate-100">
         {/* Barra superior de Alertas */}
         <div 

@@ -60,8 +60,8 @@ export default function RouteHistoryModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl text-slate-100 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl text-slate-100 shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950">
           <div>
@@ -85,36 +85,36 @@ export default function RouteHistoryModal({
         </div>
 
         {/* Barra de Filtro de Fecha */}
-        <div className="px-5 py-3 border-b border-slate-800/80 bg-slate-900/60 flex items-center justify-between">
+        <div className="px-4 sm:px-5 py-3 border-b border-slate-800/80 bg-slate-900/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div className="flex items-center space-x-2 text-xs">
-            <Calendar className="w-4 h-4 text-blue-400" />
-            <span className="text-slate-300 font-medium">Fecha de consulta:</span>
+            <Calendar className="w-4 h-4 text-blue-400 shrink-0" />
+            <span className="text-slate-300 font-medium">Fecha:</span>
             <input
               type="date"
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value)}
-              className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-white text-xs focus:ring-1 focus:ring-blue-500 outline-none"
+              className="flex-1 sm:flex-initial bg-slate-800 border border-slate-700 rounded px-2 py-1.5 text-white text-xs focus:ring-1 focus:ring-blue-500 outline-none"
             />
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center gap-2">
             <button
               onClick={() => {
                 onShowOnMap(historyData);
                 onClose();
               }}
-              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium flex items-center space-x-1.5 shadow transition-colors"
+              className="flex-1 sm:flex-initial justify-center px-3 py-2 sm:py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium flex items-center space-x-1.5 shadow transition-colors"
             >
-              <Layers className="w-4 h-4" />
-              <span>Ver Trazado en Mapa</span>
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>Ver en Mapa</span>
             </button>
 
             <button
               onClick={handleExportExcel}
-              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-medium flex items-center space-x-1.5 shadow transition-colors"
+              className="flex-1 sm:flex-initial justify-center px-3 py-2 sm:py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-medium flex items-center space-x-1.5 shadow transition-colors"
             >
-              <Download className="w-4 h-4" />
-              <span>Exportar Excel (.xlsx)</span>
+              <Download className="w-4 h-4 shrink-0" />
+              <span>Excel</span>
             </button>
           </div>
         </div>
