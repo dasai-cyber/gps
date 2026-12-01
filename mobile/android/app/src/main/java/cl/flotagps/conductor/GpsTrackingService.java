@@ -47,7 +47,8 @@ public class GpsTrackingService extends Service {
     public static final String PREFS_NAME = "gps_bg_tracking_prefs";
     private static final String CHANNEL_ID = "gps_conductor_turno_channel";
     private static final int NOTIFICATION_ID = 4201;
-    private static final long INTERVAL_MS = 10000L;
+    private static final long INTERVAL_MOVING_MS = 5000L;
+    private static final long INTERVAL_IDLE_MS = 10000L;
 
     public static final String ACTION_START = "cl.flotagps.conductor.ACTION_START";
     public static final String ACTION_STOP = "cl.flotagps.conductor.ACTION_STOP";
@@ -63,6 +64,8 @@ public class GpsTrackingService extends Service {
     private volatile Location previousSentLocation = null;
     private volatile long previousSentTimeMs = 0L;
     private volatile long lastFixWallTimeMs = 0L;
+    private volatile long lastGpsFixWallTimeMs = 0L;
+    private volatile double lastRealSpeedKmh = 0.0;
     private boolean isRunning = false;
 
     @Override
@@ -147,10 +150,20 @@ public class GpsTrackingService extends Service {
         locationListener = new LocationListener() {
             @Override
             public void onLocationChanged(@NonNull Location location) {
+                boolean isGps = LocationManager.GPS_PROVIDER.equals(location.getProvider());
+                if (isGps) {
+                    lastGpsFixWallTimeMs = System.currentTimeMillis();
+                }
                 if (isBetterLocation(location, latestLocation)) {
                     latestLocation = location;
                     lastFixWallTimeMs = System.currentTimeMillis();
-                    saveLastLocationMetrics(location, -1.0);
+                    double instantSpeed = -1.0;
+                    if (isGps && location.hasSpeed()) {
+                        double kmh = location.getSpeed() * 3.6;
+                        instantSpeed = kmh < 2.0 ? 0.0 : kmh;
+                        lastRealSpeedKmh = instantSpeed;
+                    }
+                    saveLastLocationMetrics(location, instantSpeed);
                 }
             }
 
@@ -177,7 +190,8 @@ public class GpsTrackingService extends Service {
                     attachLocationListeners();
                 }
                 sendCurrentLocation();
-                handler.postDelayed(this, INTERVAL_MS);
+                long nextDelay = lastRealSpeedKmh >= 3.0 ? INTERVAL_MOVING_MS : INTERVAL_IDLE_MS;
+                handler.postDelayed(this, nextDelay);
             }
         };
 
@@ -195,15 +209,17 @@ public class GpsTrackingService extends Service {
             boolean hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
             boolean hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
 
+            // GPS satelital cada 1 segundo (velocidad Doppler real instantánea estilo Waze/Maps)
             if (hasFine && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    5000L,
+                    1000L,
                     0f,
                     locationListener,
                     Looper.getMainLooper()
                 );
             }
+            // Respaldo por red móvil/Wi-Fi solo si se pierde señal satelital
             if ((hasFine || hasCoarse) && locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
@@ -277,9 +293,22 @@ public class GpsTrackingService extends Service {
     private boolean isBetterLocation(Location candidate, Location current) {
         if (candidate == null) return false;
         if (current == null) return true;
+
+        boolean candIsGps = LocationManager.GPS_PROVIDER.equals(candidate.getProvider());
+        boolean currIsGps = LocationManager.GPS_PROVIDER.equals(current.getProvider());
+
+        // Priorizar siempre GPS satelital sobre red/antenas mientras haya señal GPS reciente (<15s)
+        if (!candIsGps && currIsGps && (System.currentTimeMillis() - lastGpsFixWallTimeMs) < 15000L) {
+            return false;
+        }
+        if (candIsGps && !currIsGps) {
+            return true;
+        }
+
         long timeDelta = candidate.getTime() - current.getTime();
-        if (timeDelta > 30000L) return true;
-        if (timeDelta < -30000L) return false;
+        if (timeDelta > 15000L) return true;
+        if (timeDelta < -15000L) return false;
+        if (candIsGps && currIsGps && timeDelta >= 0) return true;
         return candidate.getAccuracy() <= current.getAccuracy() + 20f;
     }
 
@@ -343,17 +372,25 @@ public class GpsTrackingService extends Service {
         final double lat = loc.getLatitude();
         final double lng = loc.getLongitude();
         long nowMs = System.currentTimeMillis();
-        double speedKmh = loc.hasSpeed() && loc.getSpeed() > 0.3f ? Math.max(0.0, loc.getSpeed() * 3.6) : 0.0;
+        boolean isGpsProvider = LocationManager.GPS_PROVIDER.equals(loc.getProvider());
+        double speedKmh = 0.0;
+        boolean hasTrustedHardwareSpeed = isGpsProvider && loc.hasSpeed();
+        if (hasTrustedHardwareSpeed) {
+            double rawKmh = loc.getSpeed() * 3.6;
+            speedKmh = rawKmh < 2.0 ? 0.0 : rawKmh;
+        } else if (loc.hasSpeed() && loc.getSpeed() > 0.5f) {
+            speedKmh = loc.getSpeed() * 3.6;
+        }
         int heading = loc.hasBearing() ? Math.round(loc.getBearing()) : 0;
 
-        // Si el chip GPS reporta 0 km/h pero el vehículo se desplazó, calcular velocidad y rumbo real
+        // Solo calcular velocidad por distancia/tiempo si NO tenemos velocidad Doppler satelital
         if (previousSentLocation != null && previousSentTimeMs > 0L) {
             float distMeters = previousSentLocation.distanceTo(loc);
             double deltaSec = (nowMs - previousSentTimeMs) / 1000.0;
-            if (distMeters > 8.0f && deltaSec >= 2.0 && deltaSec <= 120.0) {
-                if (speedKmh < 1.0) {
+            if (distMeters > 5.0f && deltaSec >= 2.0 && deltaSec <= 120.0) {
+                if (!hasTrustedHardwareSpeed && speedKmh < 1.0) {
                     double estKmh = (distMeters / deltaSec) * 3.6;
-                    if (estKmh <= 160.0) speedKmh = estKmh;
+                    if (estKmh <= 220.0) speedKmh = estKmh;
                 }
                 if (heading == 0) {
                     float b = previousSentLocation.bearingTo(loc);
@@ -363,6 +400,7 @@ public class GpsTrackingService extends Service {
         }
         previousSentLocation = new Location(loc);
         previousSentTimeMs = nowMs;
+        lastRealSpeedKmh = speedKmh;
 
         final double finalSpeedKmh = speedKmh;
         final int finalHeading = heading;

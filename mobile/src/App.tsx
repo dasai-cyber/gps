@@ -421,8 +421,8 @@ export default function App() {
     }
 
     if (HAS_NATIVE_BG_SERVICE) {
-      // En APK Android v1.1+: el servicio nativo GpsTrackingService envía los puntos incluso con app cerrada.
-      // La pantalla solo lee el estado actualizado cada 4 segundos para refrescar los indicadores.
+      // En APK Android v1.3+: el servicio nativo GpsTrackingService captura GPS satelital cada 1s (velocidad Doppler real)
+      // y envía cada 5s en movimiento incluso con app cerrada. La pantalla refresca el velocímetro cada 1.5s.
       const pollNativeMetrics = async () => {
         try {
           const st = await GpsBackground.getState();
@@ -437,16 +437,21 @@ export default function App() {
       };
 
       pollNativeMetrics();
-      trackingIntervalRef.current = setInterval(pollNativeMetrics, 4000);
+      trackingIntervalRef.current = setInterval(pollNativeMetrics, 1500);
 
       return () => {
         if (trackingIntervalRef.current) clearInterval(trackingIntervalRef.current);
       };
     }
 
+    let lastSentMs = 0;
+    let watchId: string | null = null;
+    let isCancelled = false;
+
     const computeMovement = (lat: number, lng: number, rawSpeedMs: number | null, rawHeading: number | null) => {
       const now = Date.now();
-      let speed = rawSpeedMs && rawSpeedMs > 0.3 ? rawSpeedMs * 3.6 : 0;
+      const hasHwSpeed = rawSpeedMs !== null && rawSpeedMs !== undefined && !Number.isNaN(rawSpeedMs) && rawSpeedMs >= 0;
+      let speed = hasHwSpeed ? (rawSpeedMs! * 3.6 < 2.0 ? 0 : rawSpeedMs! * 3.6) : 0;
       let heading = rawHeading || 0;
       const prev = lastLocationRef.current;
 
@@ -459,10 +464,10 @@ export default function App() {
         const distM = 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
         const dtSec = (now - prev.time) / 1000;
 
-        if (distM > 8 && dtSec >= 2 && dtSec <= 120) {
-          if (speed < 1) {
+        if (distM > 5 && dtSec >= 1.5 && dtSec <= 120) {
+          if (!hasHwSpeed && speed < 1) {
             const est = (distM / dtSec) * 3.6;
-            if (est <= 160) speed = est;
+            if (est <= 220) speed = est;
           }
           if (!heading) {
             const y = Math.sin(dLng) * Math.cos(lat2);
@@ -475,52 +480,81 @@ export default function App() {
       return { speed, heading };
     };
 
-    const capturePosition = async () => {
+    const handleCoords = async (coords: { latitude: number; longitude: number; accuracy: number; speed: number | null; heading: number | null }, forceSend = false) => {
+      if (isCancelled) return;
+      const lat = coords.latitude;
+      const lng = coords.longitude;
+      const acc = coords.accuracy || 6.0;
+      const { speed, heading } = computeMovement(lat, lng, coords.speed, coords.heading);
+
+      setGpsAccuracy(acc);
+      setSpeedKmh(Math.round(speed));
+
+      const now = Date.now();
+      const minInterval = speed >= 3 ? 5000 : 10000;
+      if (!forceSend && now - lastSentMs < minInterval) return;
+      lastSentMs = now;
+
+      let bat = batteryLevel;
       try {
-        const position = await Geolocation.getCurrentPosition({
-          enableHighAccuracy: true,
-          timeout: 15000,
-          maximumAge: 5000,
-        });
+        const info = await Device.getBatteryInfo();
+        if (info.batteryLevel) bat = Math.round(info.batteryLevel * 100);
+        setBatteryLevel(bat);
+      } catch (_) {}
 
-        const lat = position.coords.latitude;
-        const lng = position.coords.longitude;
-        const acc = position.coords.accuracy || 6.0;
-        const { speed, heading } = computeMovement(lat, lng, position.coords.speed, position.coords.heading);
+      const point: TelemetryPoint = {
+        shift_id: activeShiftId,
+        lat,
+        lng,
+        speed: Number(speed.toFixed(1)),
+        heading: Math.round(heading),
+        accuracy: Number(acc.toFixed(1)),
+        battery: bat,
+        is_charging: false,
+        recorded_at: new Date().toISOString(),
+      };
 
-        setGpsAccuracy(acc);
-        setSpeedKmh(Math.round(speed));
-
-        let bat = batteryLevel;
-        try {
-          const info = await Device.getBatteryInfo();
-          if (info.batteryLevel) bat = Math.round(info.batteryLevel * 100);
-          setBatteryLevel(bat);
-        } catch (_) {}
-
-        const point: TelemetryPoint = {
-          shift_id: activeShiftId,
-          lat,
-          lng,
-          speed: Number(speed.toFixed(1)),
-          heading: Math.round(heading),
-          accuracy: Number(acc.toFixed(1)),
-          battery: bat,
-          is_charging: false,
-          recorded_at: new Date().toISOString(),
-        };
-
-        await transmitOrEnqueue(point);
-      } catch (err) {
-        console.warn('Error capturando posición GPS:', err);
-      }
+      await transmitOrEnqueue(point);
     };
 
-    capturePosition();
-    trackingIntervalRef.current = setInterval(capturePosition, 10000);
+    // Flujo continuo watchPosition para obtener velocidad Doppler real instantánea
+    Geolocation.watchPosition(
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 1000 },
+      (position, err) => {
+        if (!err && position) {
+          handleCoords(position.coords, false);
+        }
+      }
+    ).then((id) => {
+      if (isCancelled) {
+        Geolocation.clearWatch({ id }).catch(() => {});
+      } else {
+        watchId = id;
+      }
+    }).catch(() => {});
+
+    // Latido de respaldo si watchPosition no dispara estando estacionado
+    const fallbackPoll = async () => {
+      if (Date.now() - lastSentMs < 9500) return;
+      try {
+        const pos = await Geolocation.getCurrentPosition({
+          enableHighAccuracy: true,
+          timeout: 12000,
+          maximumAge: 3000,
+        });
+        await handleCoords(pos.coords, true);
+      } catch (_) {}
+    };
+
+    fallbackPoll();
+    trackingIntervalRef.current = setInterval(fallbackPoll, 10000);
 
     return () => {
+      isCancelled = true;
       if (trackingIntervalRef.current) clearInterval(trackingIntervalRef.current);
+      if (watchId) {
+        Geolocation.clearWatch({ id: watchId }).catch(() => {});
+      }
     };
   }, [isShiftActive, activeShiftId]);
 
@@ -933,7 +967,7 @@ export default function App() {
           <div className="text-[11px] text-center text-slate-500 space-y-0.5">
             <div>Último reporte exitoso: <span className="text-slate-400">{lastTransmittedTime}</span></div>
             <div className="text-[10px] text-slate-600">
-              v1.2 • {HAS_NATIVE_BG_SERVICE ? 'Servicio 2do Plano Nativo' : 'Modo Web'}
+              v1.3 • {HAS_NATIVE_BG_SERVICE ? 'Servicio 2do Plano Nativo' : 'Modo Web'}
             </div>
           </div>
 
