@@ -61,12 +61,12 @@ export default function DriverMapView({
     }).addTo(map);
     tileLayerRef.current = streetsLayer;
 
-    const bluePinIcon = L.divIcon({
+    const dasaiPinIcon = L.divIcon({
       className: 'driver-live-pin',
       html: `
         <div class="relative flex items-center justify-center">
-          <div class="absolute w-12 h-12 rounded-full bg-blue-500/25 animate-ping"></div>
-          <div class="relative w-10 h-10 bg-blue-600 rounded-full rounded-bl-none -rotate-45 border-[3px] border-white shadow-xl flex items-center justify-center">
+          <div class="absolute w-12 h-12 rounded-full animate-ping" style="background: rgba(168, 36, 201, 0.28);"></div>
+          <div class="relative w-10 h-10 rounded-full rounded-bl-none -rotate-45 border-[3px] border-white shadow-xl flex items-center justify-center" style="background: linear-gradient(135deg, #5B14E5 0%, #A824C9 55%, #FF4FA3 100%);">
             <div class="w-3.5 h-3.5 bg-white rounded-full"></div>
           </div>
         </div>
@@ -77,13 +77,13 @@ export default function DriverMapView({
 
     const circle = L.circle([lat, lng], {
       radius: Math.min(Math.max(accuracy, 10), 150),
-      color: '#2563eb',
-      fillColor: '#3b82f6',
-      fillOpacity: 0.12,
-      weight: 1,
+      color: '#7C1CE8',
+      fillColor: '#A824C9',
+      fillOpacity: 0.14,
+      weight: 1.5,
     }).addTo(map);
 
-    const marker = L.marker([lat, lng], { icon: bluePinIcon }).addTo(map);
+    const marker = L.marker([lat, lng], { icon: dasaiPinIcon }).addTo(map);
     marker.bindTooltip(patente || 'Mi ubicación', {
       direction: 'top',
       offset: [0, -36],
@@ -162,17 +162,17 @@ export default function DriverMapView({
       {/* Mapa Leaflet */}
       <div ref={containerRef} className="w-full h-full z-0" />
 
-      {/* Tarjeta flotante SOS arriba (estilo WiaTag) */}
+      {/* Tarjeta flotante SOS arriba (estilo WiaTag + acento Dasai) */}
       <div className="absolute top-3 left-3 right-3 z-[500]">
         <button
           type="button"
           onClick={onSendSOS}
-          className="w-full bg-white/95 backdrop-blur-md rounded-2xl px-4 py-3 shadow-lg border border-slate-200/80 flex items-center gap-3 active:scale-[0.98] transition-transform"
+          className="w-full bg-white/95 backdrop-blur-md rounded-2xl px-4 py-3 shadow-lg shadow-[#5B14E5]/15 border border-[#EAE0FA] flex items-center gap-3 active:scale-[0.98] transition-transform"
         >
           <span className="w-9 h-9 rounded-full bg-[#EF4444] text-white font-black text-xs flex items-center justify-center shadow-sm shrink-0">
             SOS
           </span>
-          <span className="text-sm font-semibold text-slate-800">Enviar señal SOS</span>
+          <span className="text-sm font-semibold text-[#2B1055]">Enviar señal SOS</span>
         </button>
       </div>
 
@@ -181,7 +181,7 @@ export default function DriverMapView({
         <button
           type="button"
           onClick={() => setMapStyle((prev) => (prev === 'streets' ? 'satellite' : 'streets'))}
-          className="w-11 h-11 rounded-full bg-white shadow-lg border border-slate-200 flex items-center justify-center text-slate-700 active:scale-95 transition-transform"
+          className="w-11 h-11 rounded-full bg-white shadow-lg shadow-[#5B14E5]/15 border border-[#EAE0FA] flex items-center justify-center text-[#5B14E5] active:scale-95 transition-transform"
           title="Cambiar vista de mapa"
         >
           <Layers className="w-5 h-5" />
@@ -190,20 +190,20 @@ export default function DriverMapView({
         <button
           type="button"
           onClick={handleRecenter}
-          className="w-11 h-11 rounded-full bg-white shadow-lg border border-slate-200 flex items-center justify-center text-blue-600 active:scale-95 transition-transform"
+          className="w-11 h-11 rounded-full bg-white shadow-lg shadow-[#5B14E5]/15 border border-[#EAE0FA] flex items-center justify-center text-[#E62E8A] active:scale-95 transition-transform"
           title="Centrar en mi ubicación"
         >
-          <Navigation className="w-5 h-5 fill-blue-600/15" />
+          <Navigation className="w-5 h-5 fill-[#FF4FA3]/20" />
         </button>
       </div>
 
-      {/* Barra circular de accesos rápidos flotante sobre el Rastreador (estilo WiaTag) */}
+      {/* Barra circular de accesos rápidos flotante sobre el Rastreador (colores del logo Dasai) */}
       <div className="absolute bottom-3 left-0 right-0 z-[500] px-3">
         <div className="flex items-center justify-around gap-2 max-w-md mx-auto">
           <button
             type="button"
             onClick={onOpenEstado}
-            className="w-12 h-12 rounded-full bg-[#9333EA] text-white shadow-lg border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
+            className="w-12 h-12 rounded-full bg-gradient-to-br from-[#5B14E5] to-[#7E22CE] text-white shadow-lg shadow-[#5B14E5]/30 border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
             title="Estado"
           >
             <CheckCircle2 className="w-6 h-6" />
@@ -212,7 +212,7 @@ export default function DriverMapView({
           <button
             type="button"
             onClick={onOpenChat}
-            className="w-12 h-12 rounded-full bg-[#4F46E5] text-white shadow-lg border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
+            className="w-12 h-12 rounded-full bg-gradient-to-br from-[#9C27B0] to-[#C835B9] text-white shadow-lg shadow-[#A824C9]/30 border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
             title="Mensaje a central"
           >
             <MessageSquare className="w-5 h-5" />
@@ -221,12 +221,12 @@ export default function DriverMapView({
           <button
             type="button"
             onClick={onOpenVueltas}
-            className="relative w-12 h-12 rounded-full bg-[#F59E0B] text-white shadow-lg border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
+            className="relative w-12 h-12 rounded-full bg-gradient-to-br from-[#E62E8A] to-[#FF4FA3] text-white shadow-lg shadow-[#FF4FA3]/35 border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
             title="Vueltas y SG"
           >
             <RotateCw className="w-6 h-6" />
             {vueltasCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-slate-900 text-white text-[10px] font-bold flex items-center justify-center border border-white">
+              <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-[#2B1055] text-white text-[10px] font-bold flex items-center justify-center border border-white">
                 {vueltasCount}
               </span>
             )}
@@ -235,7 +235,7 @@ export default function DriverMapView({
           <button
             type="button"
             onClick={onTriggerPhoto}
-            className="w-12 h-12 rounded-full bg-[#27272A] text-white shadow-lg border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
+            className="w-12 h-12 rounded-full bg-[#2B1055] text-white shadow-lg shadow-[#2B1055]/30 border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
             title="Enviar foto"
           >
             <Camera className="w-5 h-5" />
@@ -244,7 +244,7 @@ export default function DriverMapView({
           <button
             type="button"
             onClick={onSendLocationNow}
-            className="w-12 h-12 rounded-full bg-[#2563EB] text-white shadow-lg border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
+            className="w-12 h-12 rounded-full bg-gradient-to-br from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] text-white shadow-lg shadow-[#A824C9]/35 border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
             title="Enviar ubicación ahora"
           >
             <MapPin className="w-5 h-5" />

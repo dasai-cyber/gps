@@ -1537,41 +1537,46 @@ export default function App() {
   const finalDisplayPatente = selectedPatente.toUpperCase().trim();
   const totalSgTurno = vueltas.reduce((acc, v) => acc + (v.cantidad_sg || 0), 0);
 
-  // ========================== PANTALLA DE LOGIN ==========================
+  // ========================== PANTALLA DE LOGIN (COLORES LOGO DASAI) ==========================
   if (!isLoggedIn) {
     return (
-      <div className="min-h-[100dvh] bg-[#F3F5F8] text-slate-900 flex flex-col justify-center items-center px-5 py-10 font-sans">
-        <div className="w-full max-w-sm">
-          <div className="flex flex-col items-center mb-7 text-center">
-            <div className="w-24 h-24 rounded-3xl overflow-hidden shadow-xl shadow-purple-500/15 border border-white mb-3.5 bg-white p-1.5 flex items-center justify-center">
-              <img src={logoImg} alt="Dasai Logo" className="w-full h-full object-contain rounded-2xl" />
+      <div className="min-h-[100dvh] bg-[#F7F3FC] text-[#2B1055] flex flex-col justify-center items-center px-5 py-10 font-sans relative overflow-hidden">
+        {/* Aura superior sutil con degradado oficial Dasai */}
+        <div className="absolute -top-28 left-1/2 -translate-x-1/2 w-[140%] h-64 rounded-b-[50%] bg-gradient-to-r from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] opacity-95 pointer-events-none" />
+
+        <div className="w-full max-w-sm relative z-10">
+          <div className="flex flex-col items-center mb-6 text-center">
+            <div className="w-24 h-24 rounded-full p-[3px] bg-gradient-to-tr from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] shadow-xl shadow-[#5B14E5]/25 mb-3">
+              <div className="w-full h-full rounded-full bg-white p-1.5 flex items-center justify-center overflow-hidden">
+                <img src={logoImg} alt="Dasai Logo" className="w-full h-full object-contain rounded-full" />
+              </div>
             </div>
-            <h1 className="text-2xl font-black tracking-tight text-slate-900">GPS Dasai</h1>
-            <p className="text-xs text-slate-500 mt-0.5">Calidad & Servicio • Acceso Conductores</p>
+            <h1 className="text-2xl font-black tracking-tight text-white drop-shadow-sm">GPS Dasai</h1>
+            <p className="text-xs text-white/90 font-medium mt-0.5">Calidad & Servicio • Acceso Conductores</p>
           </div>
 
-          <form onSubmit={handleLogin} className="w-full bg-white border border-slate-200/80 rounded-3xl p-6 shadow-xl shadow-slate-200/60 space-y-4">
+          <form onSubmit={handleLogin} className="w-full bg-white border border-[#EAE0FA] rounded-3xl p-6 shadow-xl shadow-[#5B14E5]/10 space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1.5">RUT del Conductor</label>
+              <label className="block text-xs font-bold text-[#4A2574] mb-1.5">RUT del Conductor</label>
               <input
                 type="text"
                 value={driverRut}
                 onChange={(e) => setDriverRut(formatRutInput(e.target.value))}
                 placeholder="Ingresa tu RUT"
-                className="w-full bg-[#F3F5F8] border border-slate-200 rounded-xl px-4 py-3 text-slate-900 text-sm font-semibold tracking-wide focus:border-purple-500 focus:bg-white focus:outline-none transition-colors"
+                className="w-full bg-[#F7F3FC] border border-[#E2D4F8] rounded-xl px-4 py-3 text-[#2B1055] text-sm font-semibold tracking-wide focus:border-[#A824C9] focus:bg-white focus:outline-none transition-colors"
                 required
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1.5">PIN Numérico</label>
+              <label className="block text-xs font-bold text-[#4A2574] mb-1.5">PIN Numérico</label>
               <input
                 type="password"
                 maxLength={6}
                 value={driverPin}
                 onChange={(e) => setDriverPin(e.target.value.replace(/\D/g, ''))}
                 placeholder="••••"
-                className="w-full bg-[#F3F5F8] border border-slate-200 rounded-xl px-4 py-3 text-slate-900 text-sm font-semibold tracking-widest focus:border-purple-500 focus:bg-white focus:outline-none transition-colors"
+                className="w-full bg-[#F7F3FC] border border-[#E2D4F8] rounded-xl px-4 py-3 text-[#2B1055] text-sm font-semibold tracking-widest focus:border-[#A824C9] focus:bg-white focus:outline-none transition-colors"
                 required
               />
             </div>
@@ -1585,7 +1590,7 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold py-3.5 rounded-2xl shadow-lg shadow-purple-500/25 transition-all text-sm tracking-wide active:scale-[0.98]"
+              className="w-full bg-gradient-to-r from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] hover:opacity-95 text-white font-bold py-3.5 rounded-2xl shadow-lg shadow-[#A824C9]/30 transition-all text-sm tracking-wide active:scale-[0.98]"
             >
               INGRESAR AL SISTEMA
             </button>
@@ -1594,11 +1599,11 @@ export default function App() {
 
         {/* Modal Consentimiento de Privacidad (Chile) */}
         {showPrivacyModal && (
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white border border-slate-200 rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl">
-              <div className="flex items-center space-x-2 text-blue-600">
+          <div className="fixed inset-0 bg-[#1B0836]/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white border border-[#EAE0FA] rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl">
+              <div className="flex items-center space-x-2 text-[#5B14E5]">
                 <ShieldAlert className="w-6 h-6" />
-                <h3 className="font-bold text-base text-slate-900">Privacidad y Telemetría</h3>
+                <h3 className="font-bold text-base text-[#2B1055]">Privacidad y Telemetría</h3>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
                 En conformidad con la legislación laboral chilena sobre privacidad:
@@ -1615,7 +1620,7 @@ export default function App() {
                   setShowPrivacyModal(false);
                   await completeUserLogin();
                 }}
-                className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-xl text-xs shadow"
+                className="w-full bg-gradient-to-r from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] text-white font-bold py-3 rounded-xl text-xs shadow-md"
               >
                 ACEPTO Y COMPRENDO
               </button>
@@ -1626,9 +1631,9 @@ export default function App() {
     );
   }
 
-  // ========================== APP PRINCIPAL ESTILO WIATAG ==========================
+  // ========================== APP PRINCIPAL ESTILO WIATAG + PALETA LOGO DASAI ==========================
   return (
-    <div className="h-[100dvh] w-full bg-[#F3F5F8] text-slate-900 flex flex-col font-sans overflow-hidden">
+    <div className="h-[100dvh] w-full bg-[#F7F3FC] text-[#2B1055] flex flex-col font-sans overflow-hidden">
       {/* Input oculto de cámara nativa */}
       <input
         ref={photoInputRef}
@@ -1647,8 +1652,8 @@ export default function App() {
               toastMsg.type === 'err'
                 ? 'bg-red-600'
                 : toastMsg.type === 'warn'
-                ? 'bg-amber-600'
-                : 'bg-slate-900'
+                ? 'bg-[#A824C9]'
+                : 'bg-[#2B1055]'
             }`}
           >
             <span>{toastMsg.text}</span>
@@ -1656,22 +1661,20 @@ export default function App() {
         </div>
       )}
 
-      {/* Header Superior estilo WiaTag */}
-      <header className="shrink-0 bg-[#F3F5F8] px-4 pt-3 pb-2.5 flex items-center justify-between border-b border-slate-200/70 z-20">
+      {/* Header Superior con degradado oficial del logo Dasai */}
+      <header className="shrink-0 bg-gradient-to-r from-[#5B14E5] via-[#9E24C6] to-[#FF4FA3] px-4 pt-3 pb-2.5 flex items-center justify-between shadow-md shadow-[#5B14E5]/20 z-20 text-white">
         <div className="flex items-center gap-2.5 min-w-0">
-          <img
-            src={logoImg}
-            alt="Dasai"
-            className="w-9 h-9 rounded-xl object-contain bg-white p-0.5 shadow-sm border border-slate-200 shrink-0"
-          />
+          <div className="w-9 h-9 rounded-full bg-white p-0.5 shadow-md shrink-0 flex items-center justify-center overflow-hidden">
+            <img src={logoImg} alt="Dasai" className="w-full h-full rounded-full object-contain" />
+          </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="text-lg font-black tracking-tight text-slate-900 leading-none">GPS Dasai</span>
-              <span className="font-mono text-[10px] font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded-md">
+              <span className="text-lg font-black tracking-tight text-white leading-none">GPS Dasai</span>
+              <span className="font-mono text-[10px] font-bold bg-white/20 backdrop-blur-sm border border-white/30 text-white px-1.5 py-0.5 rounded-md">
                 {finalDisplayPatente || 'SIN PAT.'}
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 truncate mt-0.5">{driverName}</p>
+            <p className="text-[11px] text-white/85 truncate mt-0.5">{driverName}</p>
           </div>
         </div>
 
@@ -1679,7 +1682,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShowSettingsSheet(true)}
-            className="w-10 h-10 rounded-full hover:bg-slate-200/70 text-slate-800 flex items-center justify-center transition-colors"
+            className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
             title="Ajustes y cuenta"
           >
             <Settings className="w-5 h-5" />
@@ -1688,7 +1691,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveView((prev) => (prev === 'widgets' ? 'map' : 'widgets'))}
-            className="w-10 h-10 rounded-full hover:bg-slate-200/70 text-slate-800 flex items-center justify-center transition-colors"
+            className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
             title={activeView === 'widgets' ? 'Ver Mapa en Vivo' : 'Ver Widgets'}
           >
             {activeView === 'widgets' ? <MapIcon className="w-5 h-5" /> : <LayoutGrid className="w-5 h-5" />}
@@ -1699,18 +1702,18 @@ export default function App() {
       {/* Contenido Principal: Widgets o Mapa en Vivo */}
       {activeView === 'widgets' ? (
         <main className="flex-1 overflow-y-auto px-4 pt-3 pb-5 space-y-3 max-w-md mx-auto w-full">
-          <h2 className="text-2xl font-bold text-slate-900 tracking-tight px-0.5">Widgets</h2>
+          <h2 className="text-2xl font-bold text-[#2B1055] tracking-tight px-0.5">Widgets</h2>
 
-          {/* Widget 1: SOS Full-width (exacto estilo WiaTag) */}
+          {/* Widget 1: SOS Full-width (rojo emergencia por seguridad) */}
           <button
             type="button"
             onClick={handleSendSOS}
-            className="w-full bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
+            className="w-full bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(91,20,229,0.06)] border border-[#EAE0FA] text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
           >
             <div className="w-10 h-10 rounded-full bg-[#EF4444] text-white font-black text-xs flex items-center justify-center shadow-sm">
               SOS
             </div>
-            <span className="text-[15px] font-semibold text-slate-900">Enviar señal SOS</span>
+            <span className="text-[15px] font-semibold text-[#2B1055]">Enviar señal SOS</span>
           </button>
 
           {/* Fila 2: Estado + Chat */}
@@ -1718,52 +1721,52 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowEstadoSheet(true)}
-              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
+              className="bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(91,20,229,0.06)] border border-[#EAE0FA] text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
             >
-              <div className="w-10 h-10 rounded-full bg-[#9333EA] text-white flex items-center justify-center shadow-sm">
+              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#5B14E5] to-[#7E22CE] text-white flex items-center justify-center shadow-sm shadow-[#5B14E5]/25">
                 <CheckCircle2 className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-[15px] font-semibold text-slate-900 leading-tight">Estado</div>
-                <div className="text-xs text-slate-500 mt-0.5 truncate">{driverStatus}</div>
+                <div className="text-[15px] font-semibold text-[#2B1055] leading-tight">Estado</div>
+                <div className="text-xs text-[#6B548A] mt-0.5 truncate">{driverStatus}</div>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setShowChatSheet(true)}
-              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
+              className="bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(91,20,229,0.06)] border border-[#EAE0FA] text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
             >
-              <div className="w-10 h-10 rounded-full bg-[#4F46E5] text-white flex items-center justify-center shadow-sm">
+              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#9C27B0] to-[#C835B9] text-white flex items-center justify-center shadow-sm shadow-[#A824C9]/25">
                 <MessageSquare className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-[15px] font-semibold text-slate-900 leading-tight">Chat</div>
-                <div className="text-xs text-slate-500 mt-0.5 truncate">Mensaje a central</div>
+                <div className="text-[15px] font-semibold text-[#2B1055] leading-tight">Chat</div>
+                <div className="text-xs text-[#6B548A] mt-0.5 truncate">Mensaje a central</div>
               </div>
             </button>
           </div>
 
-          {/* Widget 3: Vueltas y SG Full-width (corazón operativo Dasai) */}
+          {/* Widget 3: Vueltas y SG Full-width (fucsia oficial Dasai) */}
           <button
             type="button"
             onClick={() => setShowVueltasSheet(true)}
-            className="w-full bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex items-center justify-between gap-3"
+            className="w-full bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(91,20,229,0.06)] border border-[#EAE0FA] text-left active:scale-[0.98] transition-transform flex items-center justify-between gap-3"
           >
             <div className="flex flex-col gap-2.5">
-              <div className="w-10 h-10 rounded-full bg-[#F59E0B] text-white flex items-center justify-center shadow-sm">
+              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#E62E8A] to-[#FF4FA3] text-white flex items-center justify-center shadow-sm shadow-[#FF4FA3]/30">
                 <RotateCw className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-[15px] font-semibold text-slate-900 leading-tight">Vueltas y SG</div>
-                <div className="text-xs text-slate-500 mt-0.5">
+                <div className="text-[15px] font-semibold text-[#2B1055] leading-tight">Vueltas y SG</div>
+                <div className="text-xs text-[#6B548A] mt-0.5">
                   {vueltas.length > 0
                     ? `${vueltas.length} ${vueltas.length === 1 ? 'vuelta' : 'vueltas'} • ${totalSgTurno} SG hoy`
                     : 'Registrar vueltas del turno'}
                 </div>
               </div>
             </div>
-            <div className="shrink-0 bg-amber-50 border border-amber-200 text-amber-700 font-bold text-xs px-3 py-1.5 rounded-full">
+            <div className="shrink-0 bg-[#FFF0F7] border border-[#FBC7E1] text-[#C81D77] font-bold text-xs px-3 py-1.5 rounded-full">
               + Ingresar
             </div>
           </button>
@@ -1773,52 +1776,52 @@ export default function App() {
             <button
               type="button"
               onClick={() => photoInputRef.current?.click()}
-              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
+              className="bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(91,20,229,0.06)] border border-[#EAE0FA] text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
             >
-              <div className="w-10 h-10 rounded-full bg-[#27272A] text-white flex items-center justify-center shadow-sm">
+              <div className="w-10 h-10 rounded-full bg-[#2B1055] text-white flex items-center justify-center shadow-sm">
                 <Camera className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-[15px] font-semibold text-slate-900 leading-tight">Enviar foto</div>
-                <div className="text-xs text-slate-500 mt-0.5">Cámara / evidencia</div>
+                <div className="text-[15px] font-semibold text-[#2B1055] leading-tight">Enviar foto</div>
+                <div className="text-xs text-[#6B548A] mt-0.5">Cámara / evidencia</div>
               </div>
             </button>
 
             <button
               type="button"
               onClick={handleSendLocationNow}
-              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
+              className="bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(91,20,229,0.06)] border border-[#EAE0FA] text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
             >
-              <div className="w-10 h-10 rounded-full bg-[#2563EB] text-white flex items-center justify-center shadow-sm">
+              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] text-white flex items-center justify-center shadow-sm shadow-[#A824C9]/25">
                 <MapPin className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-[15px] font-semibold text-slate-900 leading-tight">Enviar ubicación</div>
-                <div className="text-xs text-slate-500 mt-0.5">Reportar ahora</div>
+                <div className="text-[15px] font-semibold text-[#2B1055] leading-tight">Enviar ubicación</div>
+                <div className="text-xs text-[#6B548A] mt-0.5">Reportar ahora</div>
               </div>
             </button>
           </div>
 
           {/* Fila 5: Vehículo Oficial + Velocidad/Red */}
           <div className="grid grid-cols-2 gap-3">
-            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 flex flex-col gap-2.5">
+            <div className="bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(91,20,229,0.06)] border border-[#EAE0FA] flex flex-col gap-2.5">
               <div className="flex items-center justify-between">
-                <div className="w-10 h-10 rounded-full bg-[#0EA5E9] text-white flex items-center justify-center shadow-sm">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#6D1AE8] to-[#9333EA] text-white flex items-center justify-center shadow-sm">
                   <Truck className="w-5 h-5" />
                 </div>
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Patente oficial" />
               </div>
               <div>
-                <div className="font-mono text-base font-black text-slate-900 leading-tight tracking-wider">
+                <div className="font-mono text-base font-black text-[#2B1055] leading-tight tracking-wider">
                   {finalDisplayPatente || 'SIN ASIGNAR'}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5 truncate">{vehiculoTipo} • Oficial</div>
+                <div className="text-[11px] text-[#6B548A] mt-0.5 truncate">{vehiculoTipo} • Oficial</div>
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 flex flex-col gap-2.5">
+            <div className="bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(91,20,229,0.06)] border border-[#EAE0FA] flex flex-col gap-2.5">
               <div className="flex items-center justify-between">
-                <div className="w-10 h-10 rounded-full bg-[#10B981] text-white flex items-center justify-center shadow-sm">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#C826A4] to-[#FF4FA3] text-white flex items-center justify-center shadow-sm">
                   <Gauge className="w-5 h-5" />
                 </div>
                 {isOnline ? (
@@ -1828,11 +1831,11 @@ export default function App() {
                 )}
               </div>
               <div>
-                <div className="text-base font-black text-slate-900 leading-tight">{speedKmh} km/h</div>
-                <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">
-                  <Battery className="w-3.5 h-3.5 text-amber-500" />
+                <div className="text-base font-black text-[#2B1055] leading-tight">{speedKmh} km/h</div>
+                <div className="text-[11px] text-[#6B548A] mt-0.5 flex items-center gap-1.5">
+                  <Battery className="w-3.5 h-3.5 text-[#A824C9]" />
                   <span>{batteryLevel}%</span>
-                  {pendingQueueCount > 0 && <span className="text-amber-600 font-bold">({pendingQueueCount} p.)</span>}
+                  {pendingQueueCount > 0 && <span className="text-[#E62E8A] font-bold">({pendingQueueCount} p.)</span>}
                 </div>
               </div>
             </div>
@@ -1854,50 +1857,52 @@ export default function App() {
         />
       )}
 
-      {/* Barra Inferior Persistente: RASTREADOR (exacta al diseño WiaTag) */}
-      <footer className="shrink-0 bg-white rounded-t-3xl shadow-[0_-6px_24px_rgba(15,23,42,0.08)] border-t border-slate-200/80 px-5 pt-2.5 pb-4 z-30">
+      {/* Barra Inferior Persistente: RASTREADOR (WiaTag + paleta oficial Dasai) */}
+      <footer className="shrink-0 bg-white rounded-t-3xl shadow-[0_-6px_26px_rgba(91,20,229,0.10)] border-t border-[#E8DCFA] px-5 pt-2.5 pb-4 z-30">
         {/* Indicador superior tipo handle */}
-        <div className="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-3" />
+        <div className="w-10 h-1 bg-[#D9C7F5] rounded-full mx-auto mb-3" />
 
         <div className="max-w-md mx-auto">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
-              <span className="text-xl font-bold text-slate-900 tracking-tight">Rastreador</span>
+              <span className="text-xl font-bold text-[#2B1055] tracking-tight">Rastreador</span>
               {isShiftActive && (
-                <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">
+                <span className="text-[10px] font-bold uppercase tracking-wider bg-gradient-to-r from-[#5B14E5]/10 to-[#FF4FA3]/15 text-[#7C1CE8] border border-[#DFC7FB] px-2 py-0.5 rounded-full">
                   En turno
                 </span>
               )}
             </div>
 
-            {/* Switch estilo Android/WiaTag */}
+            {/* Switch estilo Android/WiaTag con degradado Dasai */}
             <button
               type="button"
               role="switch"
               aria-checked={isShiftActive}
               onClick={isShiftActive ? handleStopShift : handleStartShift}
-              className={`relative inline-flex h-8 w-14 items-center rounded-full transition-colors duration-200 focus:outline-none ${
-                isShiftActive ? 'bg-[#22C55E]/30' : 'bg-slate-200'
+              className={`relative inline-flex h-8 w-14 items-center rounded-full transition-all duration-200 focus:outline-none ${
+                isShiftActive
+                  ? 'bg-gradient-to-r from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] shadow-md shadow-[#A824C9]/30'
+                  : 'bg-[#E6DCF5]'
               }`}
               title={isShiftActive ? 'Apagar rastreador y terminar turno' : 'Encender rastreador e iniciar turno'}
             >
               <span
                 className={`inline-block h-6 w-6 transform rounded-full shadow-md transition-transform duration-200 ${
-                  isShiftActive ? 'translate-x-7 bg-[#22C55E]' : 'translate-x-1 bg-slate-400'
+                  isShiftActive ? 'translate-x-7 bg-white' : 'translate-x-1 bg-[#957BB8]'
                 }`}
               />
             </button>
           </div>
 
-          <div className="space-y-1 text-xs text-slate-600">
+          <div className="space-y-1 text-xs text-[#5E477D]">
             <div className="flex items-center gap-2">
-              <Target className="w-4 h-4 text-slate-500 shrink-0" />
+              <Target className="w-4 h-4 text-[#7C1CE8] shrink-0" />
               <span>
                 Precisión ±{Math.round(gpsAccuracy)} m • {speedKmh} km/h • Batería {batteryLevel}%
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <Mail className="w-4 h-4 text-slate-500 shrink-0" />
+              <Mail className="w-4 h-4 text-[#E62E8A] shrink-0" />
               <span>
                 {!isShiftActive
                   ? 'Rastreador apagado • Activa el interruptor para iniciar turno'
@@ -1912,16 +1917,16 @@ export default function App() {
 
       {/* ==================== HOJA: VUELTAS Y SG ==================== */}
       {showVueltasSheet && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
+        <div className="fixed inset-0 bg-[#1B0836]/55 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-md max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-[#EFE7FA] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-[#F59E0B] text-white flex items-center justify-center">
+                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#E62E8A] to-[#FF4FA3] text-white flex items-center justify-center shadow-sm">
                   <RotateCw className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-base text-slate-900">Vueltas y SG del Turno</h3>
-                  <p className="text-xs text-slate-500">
+                  <h3 className="font-bold text-base text-[#2B1055]">Vueltas y SG del Turno</h3>
+                  <p className="text-xs text-[#6B548A]">
                     {vueltas.length} {vueltas.length === 1 ? 'vuelta' : 'vueltas'} • {totalSgTurno} SG totales
                   </p>
                 </div>
@@ -1929,7 +1934,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowVueltasSheet(false)}
-                className="p-2 rounded-full hover:bg-slate-100 text-slate-500"
+                className="p-2 rounded-full hover:bg-[#F7F3FC] text-[#6B548A]"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1937,21 +1942,21 @@ export default function App() {
 
             <div className="p-5 overflow-y-auto space-y-4">
               {!isShiftActive ? (
-                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                <div className="p-4 rounded-2xl bg-[#FFF0F7] border border-[#FBC7E1] text-xs text-[#A31662]">
                   Enciende primero el interruptor <strong>Rastreador</strong> abajo para iniciar tu turno y registrar tus vueltas y SG.
                 </div>
               ) : (
-                <form onSubmit={handleAddVuelta} className="space-y-3 bg-[#F3F5F8] p-4 rounded-2xl border border-slate-200/80">
+                <form onSubmit={handleAddVuelta} className="space-y-3 bg-[#F7F3FC] p-4 rounded-2xl border border-[#E8DCFA]">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-amber-700">
+                    <span className="font-bold text-[#C81D77]">
                       Nueva Vuelta #{vueltas.length > 0 ? Math.max(...vueltas.map((v) => v.numero_vuelta)) + 1 : 1}
                     </span>
-                    <span className="font-mono font-bold text-slate-600">{finalDisplayPatente}</span>
+                    <span className="font-mono font-bold text-[#5B14E5]">{finalDisplayPatente}</span>
                   </div>
 
                   <div className="grid grid-cols-5 gap-2">
                     <div className="col-span-2">
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Cantidad SG</label>
+                      <label className="block text-[11px] font-semibold text-[#5E477D] mb-1">Cantidad SG</label>
                       <input
                         type="number"
                         inputMode="numeric"
@@ -1960,19 +1965,19 @@ export default function App() {
                         value={sgInput}
                         onChange={(e) => setSgInput(e.target.value.replace(/\D/g, ''))}
                         placeholder="Ej: 25"
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2.5 text-slate-900 text-sm font-bold focus:border-amber-500 focus:outline-none"
+                        className="w-full bg-white border border-[#DCCBF6] rounded-xl px-3 py-2.5 text-[#2B1055] text-sm font-bold focus:border-[#E62E8A] focus:outline-none"
                         required
                       />
                     </div>
                     <div className="col-span-3">
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nota (opcional)</label>
+                      <label className="block text-[11px] font-semibold text-[#5E477D] mb-1">Nota (opcional)</label>
                       <input
                         type="text"
                         maxLength={80}
                         value={obsInput}
                         onChange={(e) => setObsInput(e.target.value)}
                         placeholder="Ej: Local / comuna"
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2.5 text-slate-900 text-xs focus:border-amber-500 focus:outline-none"
+                        className="w-full bg-white border border-[#DCCBF6] rounded-xl px-3 py-2.5 text-[#2B1055] text-xs focus:border-[#E62E8A] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1980,7 +1985,7 @@ export default function App() {
                   <button
                     type="submit"
                     disabled={savingVuelta || !sgInput}
-                    className="w-full py-3 rounded-xl bg-[#F59E0B] hover:bg-amber-600 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow"
+                    className="w-full py-3 rounded-xl bg-gradient-to-r from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] hover:opacity-95 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-[#A824C9]/25"
                   >
                     <Plus className="w-4 h-4" />
                     <span>
@@ -1994,31 +1999,31 @@ export default function App() {
 
               {vueltas.length > 0 && (
                 <div className="space-y-2">
-                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Registradas hoy</div>
+                  <div className="text-xs font-bold text-[#6B548A] uppercase tracking-wider">Registradas hoy</div>
                   {vueltas.map((v) => (
                     <div
                       key={v.id}
-                      className="flex items-center justify-between bg-[#F3F5F8] border border-slate-200/80 rounded-xl px-3.5 py-2.5 text-xs"
+                      className="flex items-center justify-between bg-[#F7F3FC] border border-[#E8DCFA] rounded-xl px-3.5 py-2.5 text-xs"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="shrink-0 font-mono font-bold text-[11px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-lg">
+                        <span className="shrink-0 font-mono font-bold text-[11px] bg-[#FFF0F7] text-[#C81D77] border border-[#FBC7E1] px-2 py-0.5 rounded-lg">
                           V{v.numero_vuelta}
                         </span>
                         <div className="min-w-0">
-                          <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                            <Package className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <div className="font-bold text-[#2B1055] flex items-center gap-1.5">
+                            <Package className="w-3.5 h-3.5 text-[#5B14E5] shrink-0" />
                             <span>{v.cantidad_sg} SG</span>
-                            <span className="text-[11px] font-normal text-slate-500">
+                            <span className="text-[11px] font-normal text-[#6B548A]">
                               • {new Date(v.created_at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}
                             </span>
                           </div>
-                          {v.observacion && <p className="text-[11px] text-slate-500 truncate">{v.observacion}</p>}
+                          {v.observacion && <p className="text-[11px] text-[#6B548A] truncate">{v.observacion}</p>}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => handleDeleteVuelta(v)}
-                        className="p-1.5 text-slate-400 hover:text-red-600 shrink-0"
+                        className="p-1.5 text-[#957BB8] hover:text-red-600 shrink-0"
                         title="Eliminar vuelta"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -2034,11 +2039,11 @@ export default function App() {
 
       {/* ==================== HOJA: ESTADO DEL CHOFER ==================== */}
       {showEstadoSheet && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
+        <div className="fixed inset-0 bg-[#1B0836]/55 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-md p-5 space-y-3 shadow-2xl">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h3 className="font-bold text-base text-slate-900">Seleccionar Estado</h3>
-              <button type="button" onClick={() => setShowEstadoSheet(false)} className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500">
+            <div className="flex items-center justify-between pb-2 border-b border-[#EFE7FA]">
+              <h3 className="font-bold text-base text-[#2B1055]">Seleccionar Estado</h3>
+              <button type="button" onClick={() => setShowEstadoSheet(false)} className="p-1.5 rounded-full hover:bg-[#F7F3FC] text-[#6B548A]">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -2051,17 +2056,17 @@ export default function App() {
                     type="button"
                     onClick={() => handleChangeEstado(st.id)}
                     className={`w-full p-3.5 rounded-2xl border text-left flex items-center justify-between transition-colors ${
-                      active ? 'bg-purple-50 border-purple-400' : 'bg-[#F3F5F8] border-transparent hover:border-slate-300'
+                      active ? 'bg-[#F5ECFF] border-[#A824C9]' : 'bg-[#F7F3FC] border-transparent hover:border-[#D9C7F5]'
                     }`}
                   >
                     <div className="flex items-center gap-3">
                       <span className={`w-3.5 h-3.5 rounded-full ${st.color}`} />
                       <div>
-                        <div className="text-sm font-bold text-slate-900">{st.label}</div>
-                        <div className="text-[11px] text-slate-500">{st.desc}</div>
+                        <div className="text-sm font-bold text-[#2B1055]">{st.label}</div>
+                        <div className="text-[11px] text-[#6B548A]">{st.desc}</div>
                       </div>
                     </div>
-                    {active && <CheckCircle2 className="w-5 h-5 text-purple-600" />}
+                    {active && <CheckCircle2 className="w-5 h-5 text-[#A824C9]" />}
                   </button>
                 );
               })}
@@ -2072,30 +2077,30 @@ export default function App() {
 
       {/* ==================== HOJA: CHAT / MENSAJE A CENTRAL ==================== */}
       {showChatSheet && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
+        <div className="fixed inset-0 bg-[#1B0836]/55 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-md p-5 space-y-4 shadow-2xl max-h-[80dvh] flex flex-col">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+            <div className="flex items-center justify-between pb-2 border-b border-[#EFE7FA]">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-[#4F46E5] text-white flex items-center justify-center">
+                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#9C27B0] to-[#C835B9] text-white flex items-center justify-center">
                   <MessageSquare className="w-4 h-4" />
                 </div>
-                <h3 className="font-bold text-base text-slate-900">Mensaje a Central</h3>
+                <h3 className="font-bold text-base text-[#2B1055]">Mensaje a Central</h3>
               </div>
-              <button type="button" onClick={() => setShowChatSheet(false)} className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500">
+              <button type="button" onClick={() => setShowChatSheet(false)} className="p-1.5 rounded-full hover:bg-[#F7F3FC] text-[#6B548A]">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-2 min-h-[100px]">
               {sentMessages.length === 0 ? (
-                <p className="text-xs text-slate-400 text-center py-6">
-                  Escribe un aviso o reporte rápido y llegará directo al panel de despacho central.
+                <p className="text-xs text-[#8A73A8] text-center py-6">
+                  Escribe un aviso o reporte rápido y quedará guardado en la categoría GPS y enviado a central.
                 </p>
               ) : (
                 sentMessages.map((m, idx) => (
-                  <div key={idx} className="bg-indigo-50 border border-indigo-100 rounded-2xl px-3.5 py-2.5 text-xs text-slate-800">
+                  <div key={idx} className="bg-[#F7F0FF] border border-[#E5D4FA] rounded-2xl px-3.5 py-2.5 text-xs text-[#2B1055]">
                     <div className="font-medium">{m.text}</div>
-                    <div className="text-[10px] text-slate-400 text-right mt-1">{m.time} • Enviado</div>
+                    <div className="text-[10px] text-[#8A73A8] text-right mt-1">{m.time} • Enviado</div>
                   </div>
                 ))
               )}
@@ -2107,13 +2112,13 @@ export default function App() {
                 value={chatText}
                 onChange={(e) => setChatText(e.target.value)}
                 placeholder="Ej: Llegué a local, esperando carga..."
-                className="flex-1 bg-[#F3F5F8] border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                className="flex-1 bg-[#F7F3FC] border border-[#E2D4F8] rounded-xl px-3.5 py-2.5 text-xs text-[#2B1055] focus:border-[#A824C9] focus:bg-white focus:outline-none"
                 required
               />
               <button
                 type="submit"
                 disabled={sendingChat || !chatText.trim()}
-                className="px-4 py-2.5 rounded-xl bg-[#4F46E5] hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1"
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#5B14E5] to-[#FF4FA3] hover:opacity-95 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1 shadow-sm"
               >
                 <Send className="w-4 h-4" />
               </button>
@@ -2124,25 +2129,25 @@ export default function App() {
 
       {/* ==================== HOJA: AJUSTES Y CUENTA ==================== */}
       {showSettingsSheet && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
+        <div className="fixed inset-0 bg-[#1B0836]/55 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h3 className="font-bold text-base text-slate-900">Configuración</h3>
-              <button type="button" onClick={() => setShowSettingsSheet(false)} className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500">
+            <div className="flex items-center justify-between pb-2 border-b border-[#EFE7FA]">
+              <h3 className="font-bold text-base text-[#2B1055]">Configuración</h3>
+              <button type="button" onClick={() => setShowSettingsSheet(false)} className="p-1.5 rounded-full hover:bg-[#F7F3FC] text-[#6B548A]">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="bg-[#F3F5F8] rounded-2xl p-4 space-y-1.5 text-xs">
-              <div className="font-bold text-slate-900 text-sm">{driverName}</div>
-              <div className="text-slate-500 font-mono">RUT: {driverRut}</div>
-              <div className="flex items-center justify-between pt-2 border-t border-slate-200/80 mt-2">
-                <span className="text-slate-600">Patente oficial:</span>
-                <span className="font-mono font-black text-slate-900">{finalDisplayPatente || 'SIN ASIGNAR'}</span>
+            <div className="bg-[#F7F3FC] border border-[#EAE0FA] rounded-2xl p-4 space-y-1.5 text-xs">
+              <div className="font-bold text-[#2B1055] text-sm">{driverName}</div>
+              <div className="text-[#6B548A] font-mono">RUT: {driverRut}</div>
+              <div className="flex items-center justify-between pt-2 border-t border-[#E5D7FA] mt-2">
+                <span className="text-[#5E477D]">Patente oficial:</span>
+                <span className="font-mono font-black text-[#5B14E5]">{finalDisplayPatente || 'SIN ASIGNAR'}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-slate-600">Modo motor GPS:</span>
-                <span className="font-semibold text-emerald-700">
+                <span className="text-[#5E477D]">Modo motor GPS:</span>
+                <span className="font-semibold text-[#A824C9]">
                   {HAS_NATIVE_BG_SERVICE ? 'Servicio 2do Plano Nativo' : 'Modo Web'}
                 </span>
               </div>
@@ -2154,10 +2159,10 @@ export default function App() {
                 setShowSettingsSheet(false);
                 setShowBatteryGuide(true);
               }}
-              className="w-full p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 font-semibold text-xs flex items-center justify-between"
+              className="w-full p-3.5 rounded-2xl bg-[#FFF0F7] border border-[#FBC7E1] text-[#A31662] font-semibold text-xs flex items-center justify-between"
             >
               <span className="flex items-center gap-2">
-                <HelpCircle className="w-4 h-4 text-amber-600" />
+                <HelpCircle className="w-4 h-4 text-[#E62E8A]" />
                 Guía de batería en segundo plano (Samsung / Xiaomi / etc.)
               </span>
             </button>
@@ -2176,20 +2181,22 @@ export default function App() {
 
       {/* ==================== MODAL: GUÍA DE BATERÍA ==================== */}
       {showBatteryGuide && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[850] flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-3xl p-5 max-w-sm w-full space-y-4 max-h-[85dvh] overflow-y-auto shadow-2xl">
-            <h3 className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
-              <HelpCircle className="w-4 h-4 text-amber-500" />
+        <div className="fixed inset-0 bg-[#1B0836]/55 backdrop-blur-xs z-[850] flex items-center justify-center p-4">
+          <div className="bg-white border border-[#EAE0FA] rounded-3xl p-5 max-w-sm w-full space-y-4 max-h-[85dvh] overflow-y-auto shadow-2xl">
+            <h3 className="font-bold text-sm text-[#2B1055] flex items-center gap-1.5">
+              <HelpCircle className="w-4 h-4 text-[#E62E8A]" />
               Ahorro de Batería por Fabricante
             </h3>
 
-            <div className="flex space-x-1 bg-[#F3F5F8] p-1 rounded-xl">
+            <div className="flex space-x-1 bg-[#F7F3FC] p-1 rounded-xl">
               {(['samsung', 'xiaomi', 'huawei', 'motorola'] as const).map((brand) => (
                 <button
                   key={brand}
                   onClick={() => setSelectedBrand(brand)}
                   className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg capitalize ${
-                    selectedBrand === brand ? 'bg-blue-600 text-white shadow' : 'text-slate-600'
+                    selectedBrand === brand
+                      ? 'bg-gradient-to-r from-[#5B14E5] to-[#FF4FA3] text-white shadow'
+                      : 'text-[#6B548A]'
                   }`}
                 >
                   {brand}
@@ -2197,10 +2204,10 @@ export default function App() {
               ))}
             </div>
 
-            <div className="text-xs text-slate-700 space-y-2 bg-[#F3F5F8] p-3.5 rounded-xl">
+            <div className="text-xs text-[#4A2574] space-y-2 bg-[#F7F3FC] p-3.5 rounded-xl">
               {selectedBrand === 'samsung' && (
                 <>
-                  <p className="font-bold text-slate-900">Samsung (One UI):</p>
+                  <p className="font-bold text-[#2B1055]">Samsung (One UI):</p>
                   <ol className="list-decimal pl-4 space-y-1">
                     <li>Ajustes &gt; Aplicaciones &gt; <strong>GPS Conductor</strong>.</li>
                     <li>Batería &gt; Seleccionar <strong>Sin restricciones</strong>.</li>
@@ -2210,7 +2217,7 @@ export default function App() {
               )}
               {selectedBrand === 'xiaomi' && (
                 <>
-                  <p className="font-bold text-slate-900">Xiaomi / Redmi / Poco:</p>
+                  <p className="font-bold text-[#2B1055]">Xiaomi / Redmi / Poco:</p>
                   <ol className="list-decimal pl-4 space-y-1">
                     <li>Ajustes &gt; Aplicaciones &gt; <strong>GPS Conductor</strong>.</li>
                     <li>Activar <strong>Inicio automático</strong>.</li>
@@ -2220,7 +2227,7 @@ export default function App() {
               )}
               {selectedBrand === 'huawei' && (
                 <>
-                  <p className="font-bold text-slate-900">Huawei / Honor:</p>
+                  <p className="font-bold text-[#2B1055]">Huawei / Honor:</p>
                   <ol className="list-decimal pl-4 space-y-1">
                     <li>Ajustes &gt; Batería &gt; Inicio de aplicaciones.</li>
                     <li>Desactivar <strong>Gestionar automáticamente</strong> en GPS Conductor.</li>
@@ -2230,7 +2237,7 @@ export default function App() {
               )}
               {selectedBrand === 'motorola' && (
                 <>
-                  <p className="font-bold text-slate-900">Motorola / Android Puro:</p>
+                  <p className="font-bold text-[#2B1055]">Motorola / Android Puro:</p>
                   <ol className="list-decimal pl-4 space-y-1">
                     <li>Ajustes &gt; Apps &gt; <strong>GPS Conductor</strong>.</li>
                     <li>Uso de batería &gt; Seleccionar <strong>Sin restricciones</strong>.</li>
@@ -2241,7 +2248,7 @@ export default function App() {
 
             <button
               onClick={() => setShowBatteryGuide(false)}
-              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 rounded-xl text-xs"
+              className="w-full bg-gradient-to-r from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] hover:opacity-95 text-white font-bold py-3 rounded-xl text-xs shadow"
             >
               ENTENDIDO
             </button>
