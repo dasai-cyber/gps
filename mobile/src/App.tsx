@@ -29,6 +29,9 @@ import {
   Target,
   X,
   Send,
+  Pencil,
+  Copy,
+  Check,
 } from 'lucide-react';
 import logoImg from './assets/logo.png';
 import DriverMapView from './components/DriverMapView';
@@ -285,6 +288,9 @@ export default function App() {
   const [sgInput, setSgInput] = useState<string>('');
   const [obsInput, setObsInput] = useState<string>('');
   const [savingVuelta, setSavingVuelta] = useState<boolean>(false);
+  const [editingVueltaId, setEditingVueltaId] = useState<string | null>(null);
+  const [editSgVal, setEditSgVal] = useState<string>('');
+  const [editObsVal, setEditObsVal] = useState<string>('');
 
   // Chat / Mensaje a Central
   const [chatText, setChatText] = useState<string>('');
@@ -1286,6 +1292,80 @@ export default function App() {
     }
   };
 
+  const handleStartEditVuelta = (vuelta: ShiftVuelta) => {
+    setEditingVueltaId(vuelta.id);
+    setEditSgVal(String(vuelta.cantidad_sg));
+    setEditObsVal(vuelta.observacion || '');
+  };
+
+  const handleSaveEditVuelta = async (vuelta: ShiftVuelta) => {
+    const sgNum = parseInt(editSgVal, 10);
+    if (Number.isNaN(sgNum) || sgNum < 0) {
+      showToast('Ingresa una cantidad válida de SG.', 'err');
+      return;
+    }
+    const obsClean = editObsVal.trim();
+    try {
+      const { error } = await supabase
+        .from('shift_vueltas')
+        .update({ cantidad_sg: sgNum, observacion: obsClean })
+        .eq('id', vuelta.id);
+      if (error) {
+        showToast('No se pudo editar la vuelta.', 'err');
+      } else {
+        const updatedList = vueltas.map((v) =>
+          v.id === vuelta.id ? { ...v, cantidad_sg: sgNum, observacion: obsClean } : v
+        );
+        setVueltas(updatedList);
+        setEditingVueltaId(null);
+        await syncVueltasToOpsDasai(updatedList, {
+          latestObs: obsClean,
+          event: {
+            tipo: 'vuelta_agregada',
+            detalle: `Editó Vuelta #${vuelta.numero_vuelta}: ${sgNum} SG${obsClean ? ` (${obsClean})` : ''}`,
+          },
+        });
+        showToast(`Vuelta #${vuelta.numero_vuelta} actualizada`, 'ok');
+      }
+    } catch (_) {
+      showToast('Error de red al editar vuelta.', 'err');
+    }
+  };
+
+  const handleDuplicateVuelta = async (vuelta: ShiftVuelta) => {
+    if (!activeShiftId || !driverId) return;
+    const nextNum = vueltas.length > 0 ? Math.max(...vueltas.map((v) => v.numero_vuelta)) + 1 : 1;
+    try {
+      const { data, error } = await supabase
+        .from('shift_vueltas')
+        .insert({
+          shift_id: activeShiftId,
+          driver_id: driverId,
+          patente: selectedPatente.toUpperCase().trim() || vuelta.patente || 'SIN ASIGNAR',
+          numero_vuelta: nextNum,
+          cantidad_sg: vuelta.cantidad_sg,
+          observacion: vuelta.observacion || '',
+        })
+        .select('*')
+        .single();
+      if (error || !data) {
+        showToast('No se pudo duplicar la vuelta.', 'err');
+      } else {
+        const nextList = [...vueltas, data as ShiftVuelta];
+        setVueltas(nextList);
+        await syncVueltasToOpsDasai(nextList, {
+          event: {
+            tipo: 'vuelta_agregada',
+            detalle: `Duplicó Vuelta #${vuelta.numero_vuelta} → #${nextNum} (${vuelta.cantidad_sg} SG)`,
+          },
+        });
+        showToast(`Vuelta duplicada como #${nextNum} (${vuelta.cantidad_sg} SG)`, 'ok');
+      }
+    } catch (_) {
+      showToast('Error de red al duplicar vuelta.', 'err');
+    }
+  };
+
   const handleDeleteVuelta = async (vuelta: ShiftVuelta) => {
     if (!window.confirm(`¿Eliminar Vuelta #${vuelta.numero_vuelta} (${vuelta.cantidad_sg} SG)?`)) return;
     try {
@@ -2000,36 +2080,101 @@ export default function App() {
               {vueltas.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-xs font-bold text-[#6B548A] uppercase tracking-wider">Registradas hoy</div>
-                  {vueltas.map((v) => (
-                    <div
-                      key={v.id}
-                      className="flex items-center justify-between bg-[#F7F3FC] border border-[#E8DCFA] rounded-xl px-3.5 py-2.5 text-xs"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="shrink-0 font-mono font-bold text-[11px] bg-[#FFF0F7] text-[#C81D77] border border-[#FBC7E1] px-2 py-0.5 rounded-lg">
-                          V{v.numero_vuelta}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="font-bold text-[#2B1055] flex items-center gap-1.5">
-                            <Package className="w-3.5 h-3.5 text-[#5B14E5] shrink-0" />
-                            <span>{v.cantidad_sg} SG</span>
-                            <span className="text-[11px] font-normal text-[#6B548A]">
-                              • {new Date(v.created_at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                          </div>
-                          {v.observacion && <p className="text-[11px] text-[#6B548A] truncate">{v.observacion}</p>}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteVuelta(v)}
-                        className="p-1.5 text-[#957BB8] hover:text-red-600 shrink-0"
-                        title="Eliminar vuelta"
+                  {vueltas.map((v) => {
+                    const isEditing = editingVueltaId === v.id;
+                    return (
+                      <div
+                        key={v.id}
+                        className="bg-[#F7F3FC] border border-[#E8DCFA] rounded-xl px-3.5 py-2.5 text-xs"
                       >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
+                        {isEditing ? (
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-2">
+                              <span className="shrink-0 font-mono font-bold text-[11px] bg-[#FFF0F7] text-[#C81D77] border border-[#FBC7E1] px-2 py-0.5 rounded-lg">
+                                V{v.numero_vuelta}
+                              </span>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min={0}
+                                value={editSgVal}
+                                onChange={(e) => setEditSgVal(e.target.value.replace(/\D/g, ''))}
+                                placeholder="SG"
+                                className="w-20 bg-white border border-[#DCCBF6] rounded-lg px-2 py-1 text-[#2B1055] font-bold focus:border-[#E62E8A] focus:outline-none"
+                              />
+                              <input
+                                type="text"
+                                value={editObsVal}
+                                onChange={(e) => setEditObsVal(e.target.value)}
+                                placeholder="Nota"
+                                className="flex-1 bg-white border border-[#DCCBF6] rounded-lg px-2 py-1 text-[#2B1055] focus:border-[#E62E8A] focus:outline-none"
+                              />
+                            </div>
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingVueltaId(null)}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-[#DCCBF6] text-[#6B548A] font-semibold text-[11px]"
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveEditVuelta(v)}
+                                className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#5B14E5] to-[#FF4FA3] text-white font-bold text-[11px] flex items-center gap-1"
+                              >
+                                <Check className="w-3.5 h-3.5" /> Guardar
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="shrink-0 font-mono font-bold text-[11px] bg-[#FFF0F7] text-[#C81D77] border border-[#FBC7E1] px-2 py-0.5 rounded-lg">
+                                V{v.numero_vuelta}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="font-bold text-[#2B1055] flex items-center gap-1.5">
+                                  <Package className="w-3.5 h-3.5 text-[#5B14E5] shrink-0" />
+                                  <span>{v.cantidad_sg} SG</span>
+                                  <span className="text-[11px] font-normal text-[#6B548A]">
+                                    • {new Date(v.created_at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}
+                                  </span>
+                                </div>
+                                {v.observacion && <p className="text-[11px] text-[#6B548A] truncate">{v.observacion}</p>}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditVuelta(v)}
+                                className="p-1.5 text-[#5B14E5] hover:bg-[#EAE0FA] rounded-lg"
+                                title="Editar vuelta"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicateVuelta(v)}
+                                className="p-1.5 text-[#A824C9] hover:bg-[#EAE0FA] rounded-lg"
+                                title="Duplicar vuelta"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteVuelta(v)}
+                                className="p-1.5 text-[#957BB8] hover:text-red-600 hover:bg-red-50 rounded-lg"
+                                title="Eliminar vuelta"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
