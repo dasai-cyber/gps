@@ -9,7 +9,12 @@
 body {
   margin: 0;
   padding: 0;
-  background-color: #0f172a;
-  color: #f8fafc;
+  background-color: #F3F5F8;
+  color: #0f172a;
   overflow-x: hidden;
+}
+
+.driver-live-pin {
+  background: transparent;
+  border: none;
 }

@@ -4,26 +4,34 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import { Network } from '@capacitor/network';
 import { Device } from '@capacitor/device';
-import { 
-  Navigation, 
-  BadgeCheck, 
-  Battery, 
-  Wifi, 
-  WifiOff, 
-  AlertTriangle, 
-  HelpCircle, 
-  LogOut, 
-  Play, 
-  Square, 
-  Truck, 
+import {
+  Battery,
+  Wifi,
+  WifiOff,
+  AlertTriangle,
+  HelpCircle,
+  LogOut,
+  Truck,
   ShieldAlert,
   Package,
   Plus,
   Trash2,
   RotateCw,
-  CheckCircle2
+  CheckCircle2,
+  Map as MapIcon,
+  LayoutGrid,
+  Settings,
+  MessageSquare,
+  Camera,
+  MapPin,
+  Gauge,
+  Mail,
+  Target,
+  X,
+  Send,
 } from 'lucide-react';
 import logoImg from './assets/logo.png';
+import DriverMapView from './components/DriverMapView';
 
 interface GpsBackgroundPlugin {
   saveSession(options: {
@@ -98,15 +106,6 @@ interface ShiftVuelta {
   created_at: string;
 }
 
-function readStoredJSON<T>(key: string): T | null {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : null;
-  } catch {
-    return null;
-  }
-}
-
 interface TelemetryPoint {
   shift_id: string;
   lat: number;
@@ -117,6 +116,23 @@ interface TelemetryPoint {
   battery: number;
   is_charging: boolean;
   recorded_at: string;
+}
+
+const DRIVER_STATES = [
+  { id: 'En ruta', label: 'En ruta', desc: 'Circulando hacia destino', color: 'bg-emerald-500' },
+  { id: 'Cargando', label: 'Cargando', desc: 'En bodega o local cargando', color: 'bg-blue-500' },
+  { id: 'En entrega', label: 'En entrega', desc: 'Entregando pedidos al cliente', color: 'bg-purple-500' },
+  { id: 'Colación', label: 'Colación / Pausa', desc: 'Detención temporal autorizada', color: 'bg-amber-500' },
+  { id: 'Incidencia', label: 'Incidencia en ruta', desc: 'Tráfico, falla o demora', color: 'bg-red-500' },
+];
+
+function readStoredJSON<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
 }
 
 // Validación Módulo 11 de RUT Chileno
@@ -151,7 +167,7 @@ function formatRutInput(val: string): string {
 }
 
 export default function App() {
-  // Hidratación síncrona desde localStorage (cero parpadeo de Login o "Iniciar Turno" al reabrir)
+  // Hidratación síncrona desde localStorage (cero parpadeo al reabrir)
   const initialSession = readStoredJSON<StoredSession>('gps_driver_session');
   const initialShift = readStoredJSON<StoredShift>('gps_active_shift');
 
@@ -163,38 +179,77 @@ export default function App() {
   const [driverId, setDriverId] = useState<string>(() => initialSession?.driverId || '');
   const [loginError, setLoginError] = useState('');
 
-  // Estado de Turno y Vehículos (Patente fija asignada por sistema)
+  // Estado de Turno y Vehículo
   const [isShiftActive, setIsShiftActive] = useState<boolean>(() => Boolean(initialShift?.shiftId));
   const [activeShiftId, setActiveShiftId] = useState<string | null>(() => initialShift?.shiftId || null);
   const [selectedPatente, setSelectedPatente] = useState<string>(() => initialSession?.selectedPatente || initialShift?.patente || '');
   const [vehiculoTipo, setVehiculoTipo] = useState<string>(() => initialSession?.vehiculoTipo || 'Vehículo de Flota');
+  const [driverStatus, setDriverStatus] = useState<string>(() => localStorage.getItem('gps_driver_status') || 'En ruta');
 
-  // Telemetría & Diagnóstico
-  const [gpsAccuracy, setGpsAccuracy] = useState<number>(5.2);
+  // Vista activa: Widgets vs Mapa (estilo WiaTag)
+  const [activeView, setActiveView] = useState<'widgets' | 'map'>('widgets');
+
+  // Telemetría & Posición en Vivo
+  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number }>({ lat: -33.4489, lng: -70.6693 });
+  const [gpsAccuracy, setGpsAccuracy] = useState<number>(6);
   const [speedKmh, setSpeedKmh] = useState<number>(0);
-  const [batteryLevel, setBatteryLevel] = useState<number>(85);
+  const [batteryLevel, setBatteryLevel] = useState<number>(95);
   const [isOnline, setIsOnline] = useState(true);
   const [pendingQueueCount, setPendingQueueCount] = useState<number>(0);
-  const [lastTransmittedTime, setLastTransmittedTime] = useState<string>('Nunca');
+  const [lastSentTimestamp, setLastSentTimestamp] = useState<number | null>(null);
+  const [secondsSinceLastMsg, setSecondsSinceLastMsg] = useState<number | null>(null);
+  const [lastTransmittedTime, setLastTransmittedTime] = useState<string>('Sin envíos');
 
-  // Modales y auto-actualización APK
+  // Hojas / Modales
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [showSettingsSheet, setShowSettingsSheet] = useState(false);
   const [showBatteryGuide, setShowBatteryGuide] = useState(false);
+  const [showVueltasSheet, setShowVueltasSheet] = useState(false);
+  const [showEstadoSheet, setShowEstadoSheet] = useState(false);
+  const [showChatSheet, setShowChatSheet] = useState(false);
   const [selectedBrand, setSelectedBrand] = useState<'samsung' | 'xiaomi' | 'huawei' | 'motorola'>('samsung');
-  const [updateAvailable, setUpdateAvailable] = useState<{ versionName: string; apkUrl: string; notes?: string } | null>(null);
 
-  // Control de Vueltas y SG del Turno
+  // Toast de confirmación rápida
+  const [toastMsg, setToastMsg] = useState<{ type: 'ok' | 'err' | 'warn'; text: string } | null>(null);
+
+  // Control de Vueltas y SG
   const [vueltas, setVueltas] = useState<ShiftVuelta[]>([]);
   const [sgInput, setSgInput] = useState<string>('');
   const [obsInput, setObsInput] = useState<string>('');
   const [savingVuelta, setSavingVuelta] = useState<boolean>(false);
-  const [vueltaFeedback, setVueltaFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Referencias para timers
+  // Chat / Mensaje a Central
+  const [chatText, setChatText] = useState<string>('');
+  const [sendingChat, setSendingChat] = useState<boolean>(false);
+  const [sentMessages, setSentMessages] = useState<Array<{ text: string; time: string }>>([]);
+
+  // Referencias
   const trackingIntervalRef = useRef<any>(null);
   const lastLocationRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
+  const lastNativeTimeStrRef = useRef<string>('');
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Guardar sesión y turno de forma persistente (Web + Servicio Nativo Android)
+  const showToast = (text: string, type: 'ok' | 'err' | 'warn' = 'ok') => {
+    setToastMsg({ type, text });
+    setTimeout(() => setToastMsg(null), 3500);
+  };
+
+  // Contador vivo "Mensaje enviado hace X s" (estilo WiaTag)
+  useEffect(() => {
+    if (!isShiftActive || !lastSentTimestamp) {
+      setSecondsSinceLastMsg(null);
+      return;
+    }
+    const updateSec = () => {
+      const diff = Math.max(0, Math.floor((Date.now() - lastSentTimestamp) / 1000));
+      setSecondsSinceLastMsg(diff);
+    };
+    updateSec();
+    const timer = setInterval(updateSec, 1000);
+    return () => clearInterval(timer);
+  }, [isShiftActive, lastSentTimestamp]);
+
+  // Guardar sesión y turno de forma persistente (Web + Servicio Nativo Android v1.2)
   const activateShiftPersistence = async (
     shiftId: string,
     meta: { driverId: string; driverRut: string; driverName: string; patente: string; vehiculoTipo: string }
@@ -247,6 +302,8 @@ export default function App() {
     setIsShiftActive(false);
     setActiveShiftId(null);
     setSpeedKmh(0);
+    setLastSentTimestamp(null);
+    setSecondsSinceLastMsg(null);
 
     if (HAS_NATIVE_BG_SERVICE) {
       try {
@@ -255,7 +312,7 @@ export default function App() {
     }
   };
 
-  // Verificar y sincronizar turno activo contra almacenamiento nativo + Supabase
+  // Sincronización con almacenamiento nativo + Supabase
   const syncActiveShift = async () => {
     let resolvedDriverId = readStoredJSON<StoredSession>('gps_driver_session')?.driverId || driverId;
     let resolvedDriverRut = readStoredJSON<StoredSession>('gps_driver_session')?.driverRut || driverRut;
@@ -264,7 +321,6 @@ export default function App() {
     let resolvedTipo = readStoredJSON<StoredSession>('gps_driver_session')?.vehiculoTipo || vehiculoTipo;
     let localShift = readStoredJSON<StoredShift>('gps_active_shift');
 
-    // 1. Restaurar desde SharedPreferences nativo de Android (sobrevive limpieza de WebView)
     if (HAS_NATIVE_BG_SERVICE) {
       try {
         const nativeState = await GpsBackground.getState();
@@ -303,9 +359,13 @@ export default function App() {
           setIsShiftActive(true);
           if (nativeState.lastSentTime && nativeState.lastSentTime !== 'Nunca') {
             setLastTransmittedTime(nativeState.lastSentTime);
+            if (lastNativeTimeStrRef.current !== nativeState.lastSentTime) {
+              lastNativeTimeStrRef.current = nativeState.lastSentTime;
+              setLastSentTimestamp(Date.now());
+            }
           }
           setSpeedKmh(Math.round(nativeState.lastSpeed || 0));
-          setGpsAccuracy(nativeState.lastAccuracy || 5);
+          setGpsAccuracy(nativeState.lastAccuracy || 6);
           setBatteryLevel(nativeState.lastBattery || 100);
           setPendingQueueCount(nativeState.pendingCount || 0);
         }
@@ -314,7 +374,7 @@ export default function App() {
 
     if (!resolvedDriverId) return;
 
-    // Refrescar patente oficial desde tecnicos (si se actualizó en base de datos)
+    // Refrescar patente oficial desde tabla tecnicos
     try {
       const cleanRut = (resolvedDriverRut || '').replace(/[^0-9kK]/g, '').toUpperCase();
       if (cleanRut) {
@@ -325,18 +385,21 @@ export default function App() {
           resolvedTipo = match.data.tipoVehiculo || resolvedTipo;
           setSelectedPatente(resolvedPatente);
           setVehiculoTipo(resolvedTipo);
-          localStorage.setItem('gps_driver_session', JSON.stringify({
-            driverId: resolvedDriverId,
-            driverRut: resolvedDriverRut,
-            driverName: resolvedDriverName,
-            selectedPatente: resolvedPatente,
-            vehiculoTipo: resolvedTipo,
-          }));
+          localStorage.setItem(
+            'gps_driver_session',
+            JSON.stringify({
+              driverId: resolvedDriverId,
+              driverRut: resolvedDriverRut,
+              driverName: resolvedDriverName,
+              selectedPatente: resolvedPatente,
+              vehiculoTipo: resolvedTipo,
+            })
+          );
         }
       }
     } catch (_) {}
 
-    // 2. Sincronizar con Supabase (si hay turno abierto en servidor, mantenerlo activo siempre)
+    // Verificar turno abierto en Supabase
     try {
       const { data: openShift, error } = await supabase
         .from('shifts')
@@ -356,7 +419,6 @@ export default function App() {
           vehiculoTipo: resolvedTipo,
         });
       } else if (!error && !openShift && localShift?.shiftId) {
-        // Solo cerrar localmente si Supabase confirma explícitamente que ese turno ya tiene fin
         const { data: specificShift } = await supabase
           .from('shifts')
           .select('fin')
@@ -366,12 +428,10 @@ export default function App() {
           await clearShiftPersistence();
         }
       }
-    } catch (_) {
-      // Si no hay internet, JAMÁS cerrar el turno local
-    }
+    } catch (_) {}
   };
 
-  // Inicialización de red, cola local y restauración de sesión/turno activo
+  // Inicialización de red, batería, posición inicial del mapa y sesión
   useEffect(() => {
     Network.getStatus().then((status) => setIsOnline(status.connected));
     Network.addListener('networkStatusChange', (status) => {
@@ -386,33 +446,18 @@ export default function App() {
       if (info.batteryLevel) setBatteryLevel(Math.round(info.batteryLevel * 100));
     });
 
-    // Cargar cola offline existente
     const queue = JSON.parse(localStorage.getItem('offline_gps_queue') || '[]');
     setPendingQueueCount(queue.length);
 
-    syncActiveShift();
+    // Capturar ubicación inicial para centrar el mapa
+    Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 10000 })
+      .then((pos) => {
+        setCurrentCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        if (pos.coords.accuracy) setGpsAccuracy(pos.coords.accuracy);
+      })
+      .catch(() => {});
 
-    // Comprobar si existe una versión nativa más reciente en Vercel (solo si la APK soporta getAppVersion)
-    if (HAS_NATIVE_BG_SERVICE) {
-      Promise.all([
-        GpsBackground.getAppVersion().catch(() => null),
-        fetch(`/version.json?t=${Date.now()}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      ]).then(([localVer, remoteVer]) => {
-        if (
-          localVer &&
-          typeof localVer.versionCode === 'number' &&
-          remoteVer &&
-          typeof remoteVer.versionCode === 'number' &&
-          remoteVer.versionCode > localVer.versionCode
-        ) {
-          setUpdateAvailable({
-            versionName: remoteVer.versionName || 'Nueva',
-            apkUrl: remoteVer.apkUrl || 'https://mobile-ten-wine.vercel.app/GPS-Conductor.apk',
-            notes: remoteVer.notes,
-          });
-        }
-      });
-    }
+    syncActiveShift();
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -427,7 +472,7 @@ export default function App() {
 
   // Enviar a Supabase o guardar en cola local
   const transmitOrEnqueue = async (point: TelemetryPoint) => {
-    if (point.accuracy > 500.0) return;
+    if (point.accuracy > 500.0) return false;
 
     try {
       const net = await Network.getStatus();
@@ -435,7 +480,8 @@ export default function App() {
         const { error } = await supabase.from('locations').insert(point);
         if (!error) {
           setLastTransmittedTime(new Date().toLocaleTimeString('es-CL'));
-          return;
+          setLastSentTimestamp(Date.now());
+          return true;
         }
       }
     } catch (_) {}
@@ -444,9 +490,9 @@ export default function App() {
     queue.push(point);
     localStorage.setItem('offline_gps_queue', JSON.stringify(queue));
     setPendingQueueCount(queue.length);
+    return false;
   };
 
-  // Vaciar cola offline al recuperar internet
   const flushOfflineQueue = async () => {
     const queue: TelemetryPoint[] = JSON.parse(localStorage.getItem('offline_gps_queue') || '[]');
     if (queue.length === 0) return;
@@ -460,7 +506,7 @@ export default function App() {
     } catch (_) {}
   };
 
-  // Motor de rastreo en segundo plano (Nativo Android o fallback Web)
+  // Motor de rastreo en segundo plano (Nativo Android v1.2 o fallback Web)
   useEffect(() => {
     if (!isShiftActive || !activeShiftId) {
       if (trackingIntervalRef.current) clearInterval(trackingIntervalRef.current);
@@ -468,26 +514,52 @@ export default function App() {
     }
 
     if (HAS_NATIVE_BG_SERVICE) {
-      // En APK Android v1.3+: el servicio nativo GpsTrackingService captura GPS satelital cada 1s (velocidad Doppler real)
-      // y envía cada 5s en movimiento incluso con app cerrada. La pantalla refresca el velocímetro cada 1.5s.
       const pollNativeMetrics = async () => {
         try {
           const st = await GpsBackground.getState();
           setSpeedKmh(Math.round(st.lastSpeed || 0));
-          setGpsAccuracy(st.lastAccuracy || 5);
+          setGpsAccuracy(st.lastAccuracy || 6);
           if (st.lastBattery) setBatteryLevel(st.lastBattery);
           if (st.lastSentTime && st.lastSentTime !== 'Nunca') {
             setLastTransmittedTime(st.lastSentTime);
+            if (lastNativeTimeStrRef.current !== st.lastSentTime) {
+              lastNativeTimeStrRef.current = st.lastSentTime;
+              setLastSentTimestamp(Date.now());
+            }
           }
           setPendingQueueCount(st.pendingCount || 0);
         } catch (_) {}
       };
 
+      // Actualizar pin del mapa en vivo mientras la vista Mapa está abierta
+      let mapWatchId: string | null = null;
+      let cancelled = false;
+      Geolocation.watchPosition(
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 2000 },
+        (pos, err) => {
+          if (!cancelled && !err && pos) {
+            setCurrentCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+            if (pos.coords.accuracy) setGpsAccuracy(pos.coords.accuracy);
+            if (pos.coords.speed !== null && pos.coords.speed !== undefined && pos.coords.speed >= 0) {
+              const kmh = pos.coords.speed * 3.6;
+              setSpeedKmh(kmh < 2 ? 0 : Math.round(kmh));
+            }
+          }
+        }
+      )
+        .then((id) => {
+          if (cancelled) Geolocation.clearWatch({ id }).catch(() => {});
+          else mapWatchId = id;
+        })
+        .catch(() => {});
+
       pollNativeMetrics();
       trackingIntervalRef.current = setInterval(pollNativeMetrics, 1500);
 
       return () => {
+        cancelled = true;
         if (trackingIntervalRef.current) clearInterval(trackingIntervalRef.current);
+        if (mapWatchId) Geolocation.clearWatch({ id: mapWatchId }).catch(() => {});
       };
     }
 
@@ -527,13 +599,17 @@ export default function App() {
       return { speed, heading };
     };
 
-    const handleCoords = async (coords: { latitude: number; longitude: number; accuracy: number; speed: number | null; heading: number | null }, forceSend = false) => {
+    const handleCoords = async (
+      coords: { latitude: number; longitude: number; accuracy: number; speed: number | null; heading: number | null },
+      forceSend = false
+    ) => {
       if (isCancelled) return;
       const lat = coords.latitude;
       const lng = coords.longitude;
       const acc = coords.accuracy || 6.0;
       const { speed, heading } = computeMovement(lat, lng, coords.speed, coords.heading);
 
+      setCurrentCoords({ lat, lng });
       setGpsAccuracy(acc);
       setSpeedKmh(Math.round(speed));
 
@@ -564,7 +640,6 @@ export default function App() {
       await transmitOrEnqueue(point);
     };
 
-    // Flujo continuo watchPosition para obtener velocidad Doppler real instantánea
     Geolocation.watchPosition(
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 1000 },
       (position, err) => {
@@ -572,15 +647,13 @@ export default function App() {
           handleCoords(position.coords, false);
         }
       }
-    ).then((id) => {
-      if (isCancelled) {
-        Geolocation.clearWatch({ id }).catch(() => {});
-      } else {
-        watchId = id;
-      }
-    }).catch(() => {});
+    )
+      .then((id) => {
+        if (isCancelled) Geolocation.clearWatch({ id }).catch(() => {});
+        else watchId = id;
+      })
+      .catch(() => {});
 
-    // Latido de respaldo si watchPosition no dispara estando estacionado
     const fallbackPoll = async () => {
       if (Date.now() - lastSentMs < 9500) return;
       try {
@@ -599,13 +672,11 @@ export default function App() {
     return () => {
       isCancelled = true;
       if (trackingIntervalRef.current) clearInterval(trackingIntervalRef.current);
-      if (watchId) {
-        Geolocation.clearWatch({ id: watchId }).catch(() => {});
-      }
+      if (watchId) Geolocation.clearWatch({ id: watchId }).catch(() => {});
     };
   }, [isShiftActive, activeShiftId]);
 
-  // Manejar Login
+  // Login
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
@@ -636,7 +707,6 @@ export default function App() {
       const withDots = cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '-' + dv;
       const withoutDots = cuerpo + '-' + dv;
 
-      // Buscar conductor por RUT (flexible: con puntos, sin puntos o limpio)
       const { data: d, error: dErr } = await supabase
         .from('drivers')
         .select('id, nombre, rut')
@@ -648,7 +718,6 @@ export default function App() {
         return;
       }
 
-      // Validar PIN de seguridad (1234 predeterminado)
       if (driverPin !== '1234') {
         setLoginError('PIN de seguridad incorrecto. (PIN asignado: 1234)');
         return;
@@ -657,7 +726,6 @@ export default function App() {
       setDriverId(d.id);
       setDriverName(d.nombre);
 
-      // Buscar si el conductor tiene una patente habitual asignada en tecnicos
       const { data: tecnicos } = await supabase.from('tecnicos').select('data').limit(100);
       let assignedPlate = 'SIN ASIGNAR';
       let assignedType = 'Vehículo de Flota';
@@ -672,7 +740,6 @@ export default function App() {
       setSelectedPatente(assignedPlate);
       setVehiculoTipo(assignedType);
 
-      // Guardar sesión persistente (Web + Nativo Android)
       const sessionObj: StoredSession = {
         driverId: d.id,
         driverRut,
@@ -693,7 +760,6 @@ export default function App() {
         } catch (_) {}
       }
 
-      // Comprobar de inmediato si ya tiene un turno abierto en Supabase
       const { data: openShift } = await supabase
         .from('shifts')
         .select('id, vehicle_id, inicio')
@@ -719,116 +785,10 @@ export default function App() {
     }
   };
 
-  // Iniciar Turno (Usa únicamente la patente oficial asignada por sistema)
-  const handleStartShift = async () => {
-    const finalPatente = selectedPatente.toUpperCase().trim();
-    if (!finalPatente || finalPatente === 'SIN ASIGNAR') {
-      alert('Atención: No tienes una patente de vehículo asignada en el sistema. Contacta a operaciones.');
-      return;
-    }
-
-    if (!driverId || driverId === 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa') {
-      alert('Error: Sesión de conductor no válida. Por favor vuelva a iniciar sesión.');
-      setIsLoggedIn(false);
-      return;
-    }
-
-    try {
-      const perm = await Geolocation.requestPermissions();
-      if (perm.location === 'denied') {
-        alert('Debe conceder permiso de ubicación para iniciar el turno.');
-        return;
-      }
-
-      // Si ya existía un turno abierto sin finalizar en Supabase, reanudarlo sin duplicar
-      const { data: existingShift } = await supabase
-        .from('shifts')
-        .select('id')
-        .eq('driver_id', driverId)
-        .is('fin', null)
-        .order('inicio', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (existingShift) {
-        await activateShiftPersistence(existingShift.id, {
-          driverId,
-          driverRut,
-          driverName,
-          patente: finalPatente,
-          vehiculoTipo,
-        });
-        return;
-      }
-
-      // Buscar si el vehículo ya existe en vehicles, si no crearlo
-      let { data: v } = await supabase.from('vehicles').select('id').eq('patente', finalPatente).maybeSingle();
-      if (!v) {
-        try {
-          const { data: newV } = await supabase.from('vehicles').insert({ patente: finalPatente, tipo: vehiculoTipo, activo: true }).select('id').single();
-          v = newV;
-        } catch (_) {}
-      }
-
-      const vehicleId = v?.id || '11111111-1111-1111-1111-111111111111';
-
-      const { data: newShift, error: shiftErr } = await supabase
-        .from('shifts')
-        .insert({
-          driver_id: driverId,
-          vehicle_id: vehicleId,
-          inicio: new Date().toISOString(),
-        })
-        .select('id')
-        .single();
-
-      if (shiftErr || !newShift?.id) {
-        alert('Error al iniciar turno en el servidor: ' + (shiftErr?.message || 'No se pudo crear el turno'));
-        return;
-      }
-
-      await activateShiftPersistence(newShift.id, {
-        driverId,
-        driverRut,
-        driverName,
-        patente: finalPatente,
-        vehiculoTipo,
-      });
-
-      // Registrar inicio de turno en la categoría separada "gps" de OpsDasai
-      await syncVueltasToOpsDasai([], { shiftIdOverride: newShift.id, isStartingShift: true });
-    } catch (err: any) {
-      alert('Error iniciando turno: ' + (err?.message || err));
-    }
-  };
-
-  // Cargar vueltas registradas en el turno activo
-  const loadShiftVueltas = async (shiftIdToLoad: string) => {
-    try {
-      const { data, error } = await supabase
-        .from('shift_vueltas')
-        .select('*')
-        .eq('shift_id', shiftIdToLoad)
-        .order('numero_vuelta', { ascending: true });
-      if (!error && data) {
-        setVueltas(data as ShiftVuelta[]);
-      }
-    } catch (_) {}
-  };
-
-  useEffect(() => {
-    if (isShiftActive && activeShiftId) {
-      loadShiftVueltas(activeShiftId);
-    } else {
-      setVueltas([]);
-    }
-  }, [isShiftActive, activeShiftId]);
-
-  // Sincronizar automáticamente la jornada y vueltas del chofer en la categoría exclusiva "gps" de OpsDasai
-  // (separada 100% de Supermercado, Paquetería y DHL)
+  // Sincronización con categoría exclusiva "gps" de OpsDasai
   const syncVueltasToOpsDasai = async (
     currentVueltas: ShiftVuelta[],
-    options?: { shiftIdOverride?: string; isStartingShift?: boolean; isClosingShift?: boolean; latestObs?: string }
+    options?: { shiftIdOverride?: string; isStartingShift?: boolean; isClosingShift?: boolean; latestObs?: string; statusOverride?: string }
   ): Promise<boolean> => {
     try {
       const targetShiftId = options?.shiftIdOverride || activeShiftId;
@@ -852,7 +812,6 @@ export default function App() {
       const nameClean = (driverName || '').toUpperCase().trim();
       const recordId = `gps-${targetShiftId}`;
 
-      // Ordenar vueltas por número y armar campos v1..v7 y sg1..sg7
       const sorted = [...currentVueltas].sort((a, b) => a.numero_vuelta - b.numero_vuelta);
       const vFields: Record<string, string> = {};
       const notasList: string[] = [];
@@ -870,7 +829,6 @@ export default function App() {
         }
       }
 
-      // Buscar registro existente en categoría "gps" para este turno (nunca toca Supermercado/Paquetería/DHL)
       const { data: existing } = await supabase
         .from('servicios')
         .select('id, data')
@@ -896,41 +854,169 @@ export default function App() {
         puntos: String(totalSg),
         observacion: obsResumen,
         local: obsResumen || existing?.data?.local || 'GPS EN RUTA',
-        estado: options?.isClosingShift ? 'Finalizado' : 'En ruta',
+        estado: options?.isClosingShift ? 'Finalizado' : (options?.statusOverride || driverStatus || 'En ruta'),
         horaInicio: existing?.data?.horaInicio || horaCl,
         horaTermino: options?.isClosingShift ? horaCl : (existing?.data?.horaTermino || ''),
       };
 
-      const { error } = await supabase
-        .from('servicios')
-        .upsert({ id: recordId, data: payloadData });
-
+      const { error } = await supabase.from('servicios').upsert({ id: recordId, data: payloadData });
       return !error;
-    } catch (e) {
-      console.warn('Error sincronizando categoría GPS en OpsDasai:', e);
+    } catch (_) {
       return false;
     }
   };
 
+  // Iniciar Turno (Switch Rastreador ON)
+  const handleStartShift = async () => {
+    const finalPatente = selectedPatente.toUpperCase().trim();
+    if (!finalPatente || finalPatente === 'SIN ASIGNAR') {
+      showToast('No tienes una patente asignada. Contacta a operaciones.', 'err');
+      return;
+    }
+
+    if (!driverId) {
+      setIsLoggedIn(false);
+      return;
+    }
+
+    try {
+      const perm = await Geolocation.requestPermissions();
+      if (perm.location === 'denied') {
+        showToast('Debes permitir la ubicación para encender el rastreador.', 'err');
+        return;
+      }
+
+      const { data: existingShift } = await supabase
+        .from('shifts')
+        .select('id')
+        .eq('driver_id', driverId)
+        .is('fin', null)
+        .order('inicio', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (existingShift) {
+        await activateShiftPersistence(existingShift.id, {
+          driverId,
+          driverRut,
+          driverName,
+          patente: finalPatente,
+          vehiculoTipo,
+        });
+        showToast('Rastreador encendido • Turno reanudado', 'ok');
+        return;
+      }
+
+      let { data: v } = await supabase.from('vehicles').select('id').eq('patente', finalPatente).maybeSingle();
+      if (!v) {
+        try {
+          const { data: newV } = await supabase
+            .from('vehicles')
+            .insert({ patente: finalPatente, tipo: vehiculoTipo, activo: true })
+            .select('id')
+            .single();
+          v = newV;
+        } catch (_) {}
+      }
+
+      const vehicleId = v?.id || '11111111-1111-1111-1111-111111111111';
+
+      const { data: newShift, error: shiftErr } = await supabase
+        .from('shifts')
+        .insert({
+          driver_id: driverId,
+          vehicle_id: vehicleId,
+          inicio: new Date().toISOString(),
+        })
+        .select('id')
+        .single();
+
+      if (shiftErr || !newShift?.id) {
+        showToast('Error iniciando turno en el servidor.', 'err');
+        return;
+      }
+
+      await activateShiftPersistence(newShift.id, {
+        driverId,
+        driverRut,
+        driverName,
+        patente: finalPatente,
+        vehiculoTipo,
+      });
+
+      await syncVueltasToOpsDasai([], { shiftIdOverride: newShift.id, isStartingShift: true });
+      setLastSentTimestamp(Date.now());
+      showToast(`Rastreador activado • Patente ${finalPatente}`, 'ok');
+    } catch (err: any) {
+      showToast('Error iniciando rastreador: ' + (err?.message || err), 'err');
+    }
+  };
+
+  // Terminar Turno (Switch Rastreador OFF)
+  const handleStopShift = async () => {
+    const totalSg = vueltas.reduce((acc, v) => acc + (v.cantidad_sg || 0), 0);
+    const resumen =
+      vueltas.length > 0
+        ? `\n\nResumen del turno: ${vueltas.length} ${vueltas.length === 1 ? 'vuelta' : 'vueltas'} y ${totalSg} SG registrados.`
+        : '\n\n(No registraste vueltas en este turno todavía.)';
+    if (!window.confirm(`¿Apagar el rastreador y finalizar tu turno?${resumen}`)) {
+      return;
+    }
+
+    try {
+      const now = new Date().toISOString();
+      if (activeShiftId) {
+        await supabase.from('shifts').update({ fin: now }).eq('id', activeShiftId);
+      }
+      if (driverId) {
+        await supabase.from('shifts').update({ fin: now }).eq('driver_id', driverId).is('fin', null);
+      }
+      if (activeShiftId) {
+        await syncVueltasToOpsDasai(vueltas, { isClosingShift: true });
+      }
+    } catch (_) {}
+
+    await flushOfflineQueue();
+    await clearShiftPersistence();
+    showToast('Turno finalizado y rastreador apagado.', 'warn');
+  };
+
+  // Cargar vueltas del turno activo
+  const loadShiftVueltas = async (shiftIdToLoad: string) => {
+    try {
+      const { data, error } = await supabase
+        .from('shift_vueltas')
+        .select('*')
+        .eq('shift_id', shiftIdToLoad)
+        .order('numero_vuelta', { ascending: true });
+      if (!error && data) {
+        setVueltas(data as ShiftVuelta[]);
+      }
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    if (isShiftActive && activeShiftId) {
+      loadShiftVueltas(activeShiftId);
+    } else {
+      setVueltas([]);
+    }
+  }, [isShiftActive, activeShiftId]);
+
   const handleAddVuelta = async (e: React.FormEvent) => {
     e.preventDefault();
-    setVueltaFeedback(null);
-
     if (!activeShiftId || !driverId) {
-      setVueltaFeedback({ type: 'err', text: 'Primero debes iniciar tu turno.' });
+      showToast('Primero enciende el Rastreador para iniciar turno.', 'err');
       return;
     }
 
     const sgNum = parseInt(sgInput, 10);
     if (Number.isNaN(sgNum) || sgNum < 0) {
-      setVueltaFeedback({ type: 'err', text: 'Ingresa una cantidad válida de SG.' });
+      showToast('Ingresa una cantidad válida de SG.', 'err');
       return;
     }
 
-    const nextVueltaNum = vueltas.length > 0
-      ? Math.max(...vueltas.map((v) => v.numero_vuelta)) + 1
-      : 1;
-
+    const nextVueltaNum = vueltas.length > 0 ? Math.max(...vueltas.map((v) => v.numero_vuelta)) + 1 : 1;
     setSavingVuelta(true);
     try {
       const obsClean = obsInput.trim();
@@ -948,26 +1034,17 @@ export default function App() {
         .single();
 
       if (error || !data) {
-        setVueltaFeedback({
-          type: 'err',
-          text: 'No se pudo guardar la vuelta. Verifica conexión o avisa a central.',
-        });
+        showToast('No se pudo guardar la vuelta. Verifica tu señal.', 'err');
       } else {
         const nextList = [...vueltas, data as ShiftVuelta];
         setVueltas(nextList);
         setSgInput('');
         setObsInput('');
-        const syncedOps = await syncVueltasToOpsDasai(nextList, { latestObs: obsClean });
-        setVueltaFeedback({
-          type: 'ok',
-          text: syncedOps
-            ? `Vuelta #${nextVueltaNum} guardada (${sgNum} SG) • Sincronizado en OpsDasai`
-            : `Vuelta #${nextVueltaNum} guardada (${sgNum} SG)`,
-        });
-        setTimeout(() => setVueltaFeedback(null), 4000);
+        await syncVueltasToOpsDasai(nextList, { latestObs: obsClean });
+        showToast(`Vuelta #${nextVueltaNum} guardada (${sgNum} SG)`, 'ok');
       }
-    } catch (err: any) {
-      setVueltaFeedback({ type: 'err', text: 'Error de red al guardar vuelta.' });
+    } catch (_) {
+      showToast('Error de red al guardar vuelta.', 'err');
     } finally {
       setSavingVuelta(false);
     }
@@ -981,42 +1058,149 @@ export default function App() {
         const remaining = vueltas.filter((v) => v.id !== vuelta.id);
         setVueltas(remaining);
         await syncVueltasToOpsDasai(remaining);
+        showToast(`Vuelta #${vuelta.numero_vuelta} eliminada`, 'warn');
       }
     } catch (_) {}
   };
 
-  const totalSgTurno = vueltas.reduce((acc, v) => acc + (v.cantidad_sg || 0), 0);
+  // Widget: Enviar señal SOS real a central (tabla alerts)
+  const handleSendSOS = async () => {
+    if (!window.confirm('¿Enviar señal de emergencia SOS a la central con tu ubicación actual?')) return;
+    try {
+      let lat = currentCoords.lat;
+      let lng = currentCoords.lng;
+      try {
+        const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 6000 });
+        lat = pos.coords.latitude;
+        lng = pos.coords.longitude;
+        setCurrentCoords({ lat, lng });
+      } catch (_) {}
 
-  // Terminar Turno (ÚNICA forma de cerrar el turno y detener el rastreo en segundo plano)
-  const handleStopShift = async () => {
-    const resumen = vueltas.length > 0
-      ? `\n\nResumen del turno: ${vueltas.length} ${vueltas.length === 1 ? 'vuelta' : 'vueltas'} y ${totalSgTurno} SG registrados.`
-      : '\n\n(No registraste vueltas en este turno todavía.)';
-    if (!window.confirm(`¿Seguro que deseas finalizar el turno? El rastreo se detendrá inmediatamente.${resumen}`)) {
+      await supabase.from('alerts').insert({
+        shift_id: activeShiftId || null,
+        driver_id: driverId || null,
+        tipo: 'sin_senal',
+        detalle: {
+          origen: 'sos',
+          motivo: `🚨 SEÑAL SOS • ${selectedPatente || 'Sin patente'}`,
+          alerta: `Emergencia SOS enviada por ${driverName} (${selectedPatente}) en ${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+          lat,
+          lng,
+          patente: selectedPatente,
+          conductor: driverName,
+        },
+        atendida: false,
+      });
+      showToast('🚨 Señal SOS enviada a la central', 'err');
+    } catch (_) {
+      showToast('No se pudo enviar SOS. Revisa tu conexión.', 'err');
+    }
+  };
+
+  // Widget: Cambiar Estado del Conductor
+  const handleChangeEstado = async (nuevoEstado: string) => {
+    setDriverStatus(nuevoEstado);
+    localStorage.setItem('gps_driver_status', nuevoEstado);
+    setShowEstadoSheet(false);
+    if (isShiftActive && activeShiftId) {
+      await syncVueltasToOpsDasai(vueltas, { statusOverride: nuevoEstado });
+    }
+    showToast(`Estado actualizado: ${nuevoEstado}`, 'ok');
+  };
+
+  // Widget: Enviar Ubicación Inmediata
+  const handleSendLocationNow = async () => {
+    if (!isShiftActive || !activeShiftId) {
+      showToast('Enciende primero el Rastreador abajo.', 'warn');
       return;
     }
-
     try {
-      const now = new Date().toISOString();
-      if (activeShiftId) {
-        await supabase.from('shifts').update({ fin: now }).eq('id', activeShiftId);
-      }
-      if (driverId) {
-        // Cerrar cualquier turno restante para este conductor
-        await supabase.from('shifts').update({ fin: now }).eq('driver_id', driverId).is('fin', null);
-      }
-      if (activeShiftId) {
-        await syncVueltasToOpsDasai(vueltas, { isClosingShift: true });
-      }
-    } catch (_) {}
+      const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 10000 });
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const acc = pos.coords.accuracy || 6;
+      const spd = pos.coords.speed && pos.coords.speed > 0.3 ? pos.coords.speed * 3.6 : 0;
+      setCurrentCoords({ lat, lng });
+      setGpsAccuracy(acc);
+      setSpeedKmh(Math.round(spd));
 
-    await flushOfflineQueue();
-    await clearShiftPersistence();
+      await transmitOrEnqueue({
+        shift_id: activeShiftId,
+        lat,
+        lng,
+        speed: Number(spd.toFixed(1)),
+        heading: Math.round(pos.coords.heading || 0),
+        accuracy: Number(acc.toFixed(1)),
+        battery: batteryLevel,
+        is_charging: false,
+        recorded_at: new Date().toISOString(),
+      });
+      showToast('📍 Ubicación enviada a la central', 'ok');
+    } catch (_) {
+      showToast('No se pudo obtener señal GPS en este momento.', 'err');
+    }
+  };
+
+  // Widget: Enviar Chat / Nota a Central
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const msg = chatText.trim();
+    if (!msg) return;
+    setSendingChat(true);
+    try {
+      await supabase.from('alerts').insert({
+        shift_id: activeShiftId || null,
+        driver_id: driverId || null,
+        tipo: 'sin_senal',
+        detalle: {
+          origen: 'chat_conductor',
+          motivo: `💬 Mensaje de ${driverName} (${selectedPatente})`,
+          alerta: msg,
+          lat: currentCoords.lat,
+          lng: currentCoords.lng,
+        },
+        atendida: false,
+      });
+      const hora = new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+      setSentMessages((prev) => [{ text: msg, time: hora }, ...prev]);
+      setChatText('');
+      showToast('Mensaje enviado a la central', 'ok');
+    } catch (_) {
+      showToast('Error al enviar mensaje.', 'err');
+    } finally {
+      setSendingChat(false);
+    }
+  };
+
+  // Widget: Enviar Foto / Evidencia
+  const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      await supabase.from('alerts').insert({
+        shift_id: activeShiftId || null,
+        driver_id: driverId || null,
+        tipo: 'sin_senal',
+        detalle: {
+          origen: 'foto_conductor',
+          motivo: `📷 Foto registrada por ${driverName} (${selectedPatente})`,
+          alerta: `Evidencia adjunta: ${file.name} (${Math.round(file.size / 1024)} KB) en ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)}`,
+          lat: currentCoords.lat,
+          lng: currentCoords.lng,
+        },
+        atendida: false,
+      });
+      showToast(`📷 Foto "${file.name}" reportada a central`, 'ok');
+    } catch (_) {
+      showToast('No se pudo reportar la foto.', 'err');
+    } finally {
+      if (photoInputRef.current) photoInputRef.current.value = '';
+    }
   };
 
   const handleLogout = async () => {
     if (isShiftActive) {
-      alert('Tienes un turno activo. Primero presiona "TERMINAR TURNO" antes de cerrar sesión.');
+      showToast('Primero apaga el Rastreador para terminar tu turno.', 'warn');
       return;
     }
     localStorage.removeItem('gps_driver_session');
@@ -1026,415 +1210,666 @@ export default function App() {
         await GpsBackground.clearSession();
       } catch (_) {}
     }
+    setShowSettingsSheet(false);
     setIsLoggedIn(false);
   };
 
   const finalDisplayPatente = selectedPatente.toUpperCase().trim();
+  const totalSgTurno = vueltas.reduce((acc, v) => acc + (v.cantidad_sg || 0), 0);
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      {updateAvailable && (
-        <div className="bg-gradient-to-r from-blue-600 to-purple-600 px-3 py-2.5 flex items-center justify-between gap-2 text-xs text-white shadow-lg">
-          <div className="min-w-0 flex-1">
-            <div className="font-bold">Nueva versión v{updateAvailable.versionName} disponible</div>
-            {updateAvailable.notes && <div className="text-[10px] text-blue-100 truncate">{updateAvailable.notes}</div>}
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              const win = window.open(updateAvailable.apkUrl, '_system');
-              if (!win) {
-                window.location.href = updateAvailable.apkUrl;
-              }
-            }}
-            className="shrink-0 bg-white text-blue-700 font-bold px-3 py-1.5 rounded-lg text-[11px] shadow active:scale-95"
-          >
-            Actualizar
-          </button>
-          <button
-            type="button"
-            onClick={() => setUpdateAvailable(null)}
-            aria-label="Cerrar aviso"
-            className="shrink-0 w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold flex items-center justify-center text-sm"
-          >
-            ✕
-          </button>
-        </div>
-      )}
-      {!isLoggedIn ? (
-        /* Pantalla de Login */
-        <div className="flex-1 flex flex-col justify-center items-center px-6 py-12 max-w-md mx-auto w-full">
-          <div className="flex flex-col items-center mb-6 text-center">
-            <div className="w-24 h-24 rounded-3xl overflow-hidden shadow-2xl shadow-purple-500/25 border-2 border-purple-500/30 mb-3 bg-white p-1 flex items-center justify-center">
+  // ========================== PANTALLA DE LOGIN ==========================
+  if (!isLoggedIn) {
+    return (
+      <div className="min-h-[100dvh] bg-[#F3F5F8] text-slate-900 flex flex-col justify-center items-center px-5 py-10 font-sans">
+        <div className="w-full max-w-sm">
+          <div className="flex flex-col items-center mb-7 text-center">
+            <div className="w-24 h-24 rounded-3xl overflow-hidden shadow-xl shadow-purple-500/15 border border-white mb-3.5 bg-white p-1.5 flex items-center justify-center">
               <img src={logoImg} alt="Dasai Logo" className="w-full h-full object-contain rounded-2xl" />
             </div>
-            <h1 className="text-2xl font-black tracking-tight text-white mb-0.5">GPS Conductor</h1>
-            <p className="text-xs text-slate-400">Dasai • Calidad & Servicio</p>
+            <h1 className="text-2xl font-black tracking-tight text-slate-900">GPS Dasai</h1>
+            <p className="text-xs text-slate-500 mt-0.5">Calidad & Servicio • Acceso Conductores</p>
           </div>
 
-          <form onSubmit={handleLogin} className="w-full bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+          <form onSubmit={handleLogin} className="w-full bg-white border border-slate-200/80 rounded-3xl p-6 shadow-xl shadow-slate-200/60 space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">RUT del Conductor</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1.5">RUT del Conductor</label>
               <input
                 type="text"
                 value={driverRut}
                 onChange={(e) => setDriverRut(formatRutInput(e.target.value))}
                 placeholder="Ingresa tu RUT"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm font-semibold tracking-wide focus:border-blue-500 focus:outline-none"
+                className="w-full bg-[#F3F5F8] border border-slate-200 rounded-xl px-4 py-3 text-slate-900 text-sm font-semibold tracking-wide focus:border-purple-500 focus:bg-white focus:outline-none transition-colors"
                 required
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">PIN Numérico</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1.5">PIN Numérico</label>
               <input
                 type="password"
                 maxLength={6}
                 value={driverPin}
                 onChange={(e) => setDriverPin(e.target.value.replace(/\D/g, ''))}
                 placeholder="••••"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm font-semibold tracking-widest focus:border-blue-500 focus:outline-none"
+                className="w-full bg-[#F3F5F8] border border-slate-200 rounded-xl px-4 py-3 text-slate-900 text-sm font-semibold tracking-widest focus:border-purple-500 focus:bg-white focus:outline-none transition-colors"
                 required
               />
             </div>
 
             {loginError && (
-              <div className="p-3 bg-red-950/60 border border-red-800 rounded-xl text-xs text-red-300 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" />
                 <span>{loginError}</span>
               </div>
             )}
 
             <button
               type="submit"
-              className="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold py-3.5 rounded-xl shadow-lg transition-all text-sm tracking-wide"
+              className="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold py-3.5 rounded-2xl shadow-lg shadow-purple-500/25 transition-all text-sm tracking-wide active:scale-[0.98]"
             >
               INGRESAR AL SISTEMA
             </button>
           </form>
         </div>
-      ) : (
-        /* Pantalla Principal del Conductor */
-        <div className="flex-1 flex flex-col max-w-md mx-auto w-full p-4 space-y-4">
-          {/* Header */}
-          <header className="flex items-center justify-between pb-3 border-b border-slate-800">
-            <div className="flex items-center space-x-3">
-              <img src={logoImg} alt="Dasai" className="w-10 h-10 rounded-xl object-contain bg-white p-0.5 shadow border border-purple-500/30" />
-              <div>
-                <h2 className="font-bold text-sm text-white">{driverName}</h2>
-                <p className="text-[11px] font-mono text-slate-400">RUT: {driverRut}</p>
+
+        {/* Modal Consentimiento de Privacidad (Chile) */}
+        {showPrivacyModal && (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl">
+              <div className="flex items-center space-x-2 text-blue-600">
+                <ShieldAlert className="w-6 h-6" />
+                <h3 className="font-bold text-base text-slate-900">Privacidad y Telemetría</h3>
               </div>
-            </div>
-            <div className="flex items-center space-x-2">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                En conformidad con la legislación laboral chilena sobre privacidad:
+                <br /><br />
+                • La geolocalización satelital se recopila <strong>únicamente</strong> mientras el Rastreador está encendido.
+                <br />
+                • Al apagar el Rastreador, el envío de ubicación se detiene inmediatamente.
+                <br />
+                • Solo el personal de operaciones tiene acceso a tus coordenadas.
+              </p>
               <button
-                onClick={() => setShowBatteryGuide(true)}
-                className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-amber-400 hover:bg-slate-800"
-                title="Guía de batería"
+                onClick={async () => {
+                  localStorage.setItem('chile_privacy_consent', 'true');
+                  setShowPrivacyModal(false);
+                  await completeUserLogin();
+                }}
+                className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-xl text-xs shadow"
               >
-                <HelpCircle className="w-4 h-4" />
+                ACEPTO Y COMPRENDO
               </button>
-              <button
-                onClick={handleLogout}
-                className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
-                title="Cerrar sesión"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          </header>
-
-          {/* Banner de Estado de Turno */}
-          <div className={`p-4 rounded-2xl border transition-all ${
-            isShiftActive 
-              ? 'bg-emerald-950/30 border-emerald-500/50 shadow-lg shadow-emerald-950/40' 
-              : 'bg-slate-900 border-slate-800'
-          }`}>
-            <div className="flex items-center space-x-3 mb-2">
-              <div className={`w-3.5 h-3.5 rounded-full ${isShiftActive ? 'bg-emerald-400 animate-ping' : 'bg-slate-600'}`} />
-              <span className={`text-xs font-bold uppercase tracking-wider ${isShiftActive ? 'text-emerald-400' : 'text-slate-400'}`}>
-                {isShiftActive ? `En Turno • Patente ${finalDisplayPatente}` : 'Sin Turno Activo'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-300">
-              {isShiftActive 
-                ? (HAS_NATIVE_BG_SERVICE
-                    ? 'Turno protegido en 2do plano: el GPS sigue activo aunque cierres la app o bloquees el teléfono.'
-                    : 'Transmitiendo posición en vivo. El turno permanecerá abierto hasta presionar Terminar Turno.')
-                : 'Verifique su patente asignada e inicie su turno para comenzar.'}
-            </p>
-          </div>
-
-          {/* Tarjeta de Vehículo Asignado Oficial (Fijo, Inmodificable) */}
-          <div className="p-4 bg-slate-900 border border-slate-800 rounded-2xl shadow-md space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-400 font-semibold flex items-center gap-1.5">
-                <Truck className="w-4 h-4 text-purple-400" />
-                Vehículo Asignado
-              </span>
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-2.5 py-0.5 rounded-full">
-                <BadgeCheck className="w-3.5 h-3.5" />
-                Oficial Central
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between bg-slate-950 border border-slate-800/80 rounded-xl px-4 py-3">
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-500 block mb-0.5">Patente Registrada</span>
-                <span className="font-mono text-2xl font-black text-white tracking-widest">
-                  {selectedPatente || 'SIN ASIGNAR'}
-                </span>
-              </div>
-              <div className="text-right">
-                <span className="text-xs font-semibold text-slate-200 block">
-                  {vehiculoTipo}
-                </span>
-                <span className="text-[10px] text-slate-500 flex items-center justify-end gap-1">
-                  <ShieldAlert className="w-3 h-3 text-slate-400" />
-                  Inmodificable
-                </span>
-              </div>
             </div>
           </div>
+        )}
+      </div>
+    );
+  }
 
-          {/* Control de Vueltas y SG por Vuelta (visible durante el turno activo) */}
-          {isShiftActive && (
-            <div className="p-4 bg-slate-900 border border-indigo-500/40 rounded-2xl shadow-lg space-y-3">
+  // ========================== APP PRINCIPAL ESTILO WIATAG ==========================
+  return (
+    <div className="h-[100dvh] w-full bg-[#F3F5F8] text-slate-900 flex flex-col font-sans overflow-hidden">
+      {/* Input oculto de cámara nativa */}
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handlePhotoSelected}
+        className="hidden"
+      />
+
+      {/* Toast flotante */}
+      {toastMsg && (
+        <div className="fixed top-16 left-4 right-4 z-[900] flex justify-center pointer-events-none">
+          <div
+            className={`px-4 py-2.5 rounded-2xl shadow-xl text-xs font-bold text-white flex items-center gap-2 max-w-sm ${
+              toastMsg.type === 'err'
+                ? 'bg-red-600'
+                : toastMsg.type === 'warn'
+                ? 'bg-amber-600'
+                : 'bg-slate-900'
+            }`}
+          >
+            <span>{toastMsg.text}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Header Superior estilo WiaTag */}
+      <header className="shrink-0 bg-[#F3F5F8] px-4 pt-3 pb-2.5 flex items-center justify-between border-b border-slate-200/70 z-20">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src={logoImg}
+            alt="Dasai"
+            className="w-9 h-9 rounded-xl object-contain bg-white p-0.5 shadow-sm border border-slate-200 shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-lg font-black tracking-tight text-slate-900 leading-none">GPS Dasai</span>
+              <span className="font-mono text-[10px] font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded-md">
+                {finalDisplayPatente || 'SIN PAT.'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 truncate mt-0.5">{driverName}</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowSettingsSheet(true)}
+            className="w-10 h-10 rounded-full hover:bg-slate-200/70 text-slate-800 flex items-center justify-center transition-colors"
+            title="Ajustes y cuenta"
+          >
+            <Settings className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveView((prev) => (prev === 'widgets' ? 'map' : 'widgets'))}
+            className="w-10 h-10 rounded-full hover:bg-slate-200/70 text-slate-800 flex items-center justify-center transition-colors"
+            title={activeView === 'widgets' ? 'Ver Mapa en Vivo' : 'Ver Widgets'}
+          >
+            {activeView === 'widgets' ? <MapIcon className="w-5 h-5" /> : <LayoutGrid className="w-5 h-5" />}
+          </button>
+        </div>
+      </header>
+
+      {/* Contenido Principal: Widgets o Mapa en Vivo */}
+      {activeView === 'widgets' ? (
+        <main className="flex-1 overflow-y-auto px-4 pt-3 pb-5 space-y-3 max-w-md mx-auto w-full">
+          <h2 className="text-2xl font-bold text-slate-900 tracking-tight px-0.5">Widgets</h2>
+
+          {/* Widget 1: SOS Full-width (exacto estilo WiaTag) */}
+          <button
+            type="button"
+            onClick={handleSendSOS}
+            className="w-full bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
+          >
+            <div className="w-10 h-10 rounded-full bg-[#EF4444] text-white font-black text-xs flex items-center justify-center shadow-sm">
+              SOS
+            </div>
+            <span className="text-[15px] font-semibold text-slate-900">Enviar señal SOS</span>
+          </button>
+
+          {/* Fila 2: Estado + Chat */}
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setShowEstadoSheet(true)}
+              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
+            >
+              <div className="w-10 h-10 rounded-full bg-[#9333EA] text-white flex items-center justify-center shadow-sm">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-[15px] font-semibold text-slate-900 leading-tight">Estado</div>
+                <div className="text-xs text-slate-500 mt-0.5 truncate">{driverStatus}</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowChatSheet(true)}
+              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
+            >
+              <div className="w-10 h-10 rounded-full bg-[#4F46E5] text-white flex items-center justify-center shadow-sm">
+                <MessageSquare className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-[15px] font-semibold text-slate-900 leading-tight">Chat</div>
+                <div className="text-xs text-slate-500 mt-0.5 truncate">Mensaje a central</div>
+              </div>
+            </button>
+          </div>
+
+          {/* Widget 3: Vueltas y SG Full-width (corazón operativo Dasai) */}
+          <button
+            type="button"
+            onClick={() => setShowVueltasSheet(true)}
+            className="w-full bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex items-center justify-between gap-3"
+          >
+            <div className="flex flex-col gap-2.5">
+              <div className="w-10 h-10 rounded-full bg-[#F59E0B] text-white flex items-center justify-center shadow-sm">
+                <RotateCw className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-[15px] font-semibold text-slate-900 leading-tight">Vueltas y SG</div>
+                <div className="text-xs text-slate-500 mt-0.5">
+                  {vueltas.length > 0
+                    ? `${vueltas.length} ${vueltas.length === 1 ? 'vuelta' : 'vueltas'} • ${totalSgTurno} SG hoy`
+                    : 'Registrar vueltas del turno'}
+                </div>
+              </div>
+            </div>
+            <div className="shrink-0 bg-amber-50 border border-amber-200 text-amber-700 font-bold text-xs px-3 py-1.5 rounded-full">
+              + Ingresar
+            </div>
+          </button>
+
+          {/* Fila 4: Enviar foto + Enviar ubicación */}
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
+            >
+              <div className="w-10 h-10 rounded-full bg-[#27272A] text-white flex items-center justify-center shadow-sm">
+                <Camera className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-[15px] font-semibold text-slate-900 leading-tight">Enviar foto</div>
+                <div className="text-xs text-slate-500 mt-0.5">Cámara / evidencia</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSendLocationNow}
+              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
+            >
+              <div className="w-10 h-10 rounded-full bg-[#2563EB] text-white flex items-center justify-center shadow-sm">
+                <MapPin className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-[15px] font-semibold text-slate-900 leading-tight">Enviar ubicación</div>
+                <div className="text-xs text-slate-500 mt-0.5">Reportar ahora</div>
+              </div>
+            </button>
+          </div>
+
+          {/* Fila 5: Vehículo Oficial + Velocidad/Red */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 flex flex-col gap-2.5">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center">
-                    <RotateCw className="w-4 h-4 text-indigo-400" />
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-bold text-white leading-tight">Vueltas y SG del Turno</h3>
-                    <p className="text-[10px] text-slate-400">Registra cada vuelta que realizas</p>
-                  </div>
+                <div className="w-10 h-10 rounded-full bg-[#0EA5E9] text-white flex items-center justify-center shadow-sm">
+                  <Truck className="w-5 h-5" />
                 </div>
-                <span className="text-[11px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 px-2.5 py-1 rounded-full">
-                  {vueltas.length} {vueltas.length === 1 ? 'vuelta' : 'vueltas'} • {totalSgTurno} SG
-                </span>
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Patente oficial" />
               </div>
-
-              <form onSubmit={handleAddVuelta} className="space-y-2.5 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
-                <div className="flex items-center justify-between text-[11px] text-slate-400">
-                  <span className="font-semibold text-indigo-300">
-                    Nueva Vuelta #{vueltas.length > 0 ? Math.max(...vueltas.map((v) => v.numero_vuelta)) + 1 : 1}
-                  </span>
-                  <span>Patente: {finalDisplayPatente}</span>
+              <div>
+                <div className="font-mono text-base font-black text-slate-900 leading-tight tracking-wider">
+                  {finalDisplayPatente || 'SIN ASIGNAR'}
                 </div>
+                <div className="text-[11px] text-slate-500 mt-0.5 truncate">{vehiculoTipo} • Oficial</div>
+              </div>
+            </div>
 
-                <div className="grid grid-cols-5 gap-2">
-                  <div className="col-span-2">
-                    <label className="block text-[10px] font-semibold text-slate-400 mb-1">Cantidad SG</label>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      max={999}
-                      value={sgInput}
-                      onChange={(e) => setSgInput(e.target.value.replace(/\D/g, ''))}
-                      placeholder="Ej: 25"
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm font-bold focus:border-indigo-500 focus:outline-none"
-                      required
-                    />
-                  </div>
-                  <div className="col-span-3">
-                    <label className="block text-[10px] font-semibold text-slate-400 mb-1">Nota (opcional)</label>
-                    <input
-                      type="text"
-                      maxLength={80}
-                      value={obsInput}
-                      onChange={(e) => setObsInput(e.target.value)}
-                      placeholder="Ej: Comuna / cliente"
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:border-indigo-500 focus:outline-none"
-                    />
-                  </div>
+            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/70 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between">
+                <div className="w-10 h-10 rounded-full bg-[#10B981] text-white flex items-center justify-center shadow-sm">
+                  <Gauge className="w-5 h-5" />
                 </div>
-
-                {vueltaFeedback && (
-                  <div className={`px-3 py-2 rounded-lg text-[11px] font-medium flex items-center gap-1.5 ${
-                    vueltaFeedback.type === 'ok'
-                      ? 'bg-emerald-950/70 border border-emerald-700/60 text-emerald-300'
-                      : 'bg-red-950/70 border border-red-700/60 text-red-300'
-                  }`}>
-                    {vueltaFeedback.type === 'ok' ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    <span>{vueltaFeedback.text}</span>
-                  </div>
+                {isOnline ? (
+                  <Wifi className="w-4 h-4 text-emerald-500" />
+                ) : (
+                  <WifiOff className="w-4 h-4 text-red-500" />
                 )}
+              </div>
+              <div>
+                <div className="text-base font-black text-slate-900 leading-tight">{speedKmh} km/h</div>
+                <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">
+                  <Battery className="w-3.5 h-3.5 text-amber-500" />
+                  <span>{batteryLevel}%</span>
+                  {pendingQueueCount > 0 && <span className="text-amber-600 font-bold">({pendingQueueCount} p.)</span>}
+                </div>
+              </div>
+            </div>
+          </div>
+        </main>
+      ) : (
+        <DriverMapView
+          lat={currentCoords.lat}
+          lng={currentCoords.lng}
+          accuracy={gpsAccuracy}
+          patente={finalDisplayPatente}
+          vueltasCount={vueltas.length}
+          onSendSOS={handleSendSOS}
+          onOpenEstado={() => setShowEstadoSheet(true)}
+          onOpenChat={() => setShowChatSheet(true)}
+          onOpenVueltas={() => setShowVueltasSheet(true)}
+          onTriggerPhoto={() => photoInputRef.current?.click()}
+          onSendLocationNow={handleSendLocationNow}
+        />
+      )}
 
-                <button
-                  type="submit"
-                  disabled={savingVuelta || !sgInput}
-                  className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>
-                    {savingVuelta
-                      ? 'Guardando...'
-                      : `Registrar Vuelta #${vueltas.length > 0 ? Math.max(...vueltas.map((v) => v.numero_vuelta)) + 1 : 1}`}
-                  </span>
-                </button>
-              </form>
+      {/* Barra Inferior Persistente: RASTREADOR (exacta al diseño WiaTag) */}
+      <footer className="shrink-0 bg-white rounded-t-3xl shadow-[0_-6px_24px_rgba(15,23,42,0.08)] border-t border-slate-200/80 px-5 pt-2.5 pb-4 z-30">
+        {/* Indicador superior tipo handle */}
+        <div className="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-3" />
+
+        <div className="max-w-md mx-auto">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xl font-bold text-slate-900 tracking-tight">Rastreador</span>
+              {isShiftActive && (
+                <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">
+                  En turno
+                </span>
+              )}
+            </div>
+
+            {/* Switch estilo Android/WiaTag */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isShiftActive}
+              onClick={isShiftActive ? handleStopShift : handleStartShift}
+              className={`relative inline-flex h-8 w-14 items-center rounded-full transition-colors duration-200 focus:outline-none ${
+                isShiftActive ? 'bg-[#22C55E]/30' : 'bg-slate-200'
+              }`}
+              title={isShiftActive ? 'Apagar rastreador y terminar turno' : 'Encender rastreador e iniciar turno'}
+            >
+              <span
+                className={`inline-block h-6 w-6 transform rounded-full shadow-md transition-transform duration-200 ${
+                  isShiftActive ? 'translate-x-7 bg-[#22C55E]' : 'translate-x-1 bg-slate-400'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="space-y-1 text-xs text-slate-600">
+            <div className="flex items-center gap-2">
+              <Target className="w-4 h-4 text-slate-500 shrink-0" />
+              <span>
+                Precisión ±{Math.round(gpsAccuracy)} m • {speedKmh} km/h • Batería {batteryLevel}%
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Mail className="w-4 h-4 text-slate-500 shrink-0" />
+              <span>
+                {!isShiftActive
+                  ? 'Rastreador apagado • Activa el interruptor para iniciar turno'
+                  : secondsSinceLastMsg !== null
+                  ? `Mensaje enviado hace ${secondsSinceLastMsg} s`
+                  : `Último reporte: ${lastTransmittedTime}`}
+              </span>
+            </div>
+          </div>
+        </div>
+      </footer>
+
+      {/* ==================== HOJA: VUELTAS Y SG ==================== */}
+      {showVueltasSheet && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-md max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-full bg-[#F59E0B] text-white flex items-center justify-center">
+                  <RotateCw className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-slate-900">Vueltas y SG del Turno</h3>
+                  <p className="text-xs text-slate-500">
+                    {vueltas.length} {vueltas.length === 1 ? 'vuelta' : 'vueltas'} • {totalSgTurno} SG totales
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowVueltasSheet(false)}
+                className="p-2 rounded-full hover:bg-slate-100 text-slate-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {!isShiftActive ? (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                  Enciende primero el interruptor <strong>Rastreador</strong> abajo para iniciar tu turno y registrar tus vueltas y SG.
+                </div>
+              ) : (
+                <form onSubmit={handleAddVuelta} className="space-y-3 bg-[#F3F5F8] p-4 rounded-2xl border border-slate-200/80">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-amber-700">
+                      Nueva Vuelta #{vueltas.length > 0 ? Math.max(...vueltas.map((v) => v.numero_vuelta)) + 1 : 1}
+                    </span>
+                    <span className="font-mono font-bold text-slate-600">{finalDisplayPatente}</span>
+                  </div>
+
+                  <div className="grid grid-cols-5 gap-2">
+                    <div className="col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Cantidad SG</label>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={999}
+                        value={sgInput}
+                        onChange={(e) => setSgInput(e.target.value.replace(/\D/g, ''))}
+                        placeholder="Ej: 25"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2.5 text-slate-900 text-sm font-bold focus:border-amber-500 focus:outline-none"
+                        required
+                      />
+                    </div>
+                    <div className="col-span-3">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nota (opcional)</label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={obsInput}
+                        onChange={(e) => setObsInput(e.target.value)}
+                        placeholder="Ej: Local / comuna"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2.5 text-slate-900 text-xs focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingVuelta || !sgInput}
+                    className="w-full py-3 rounded-xl bg-[#F59E0B] hover:bg-amber-600 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>
+                      {savingVuelta
+                        ? 'Guardando...'
+                        : `Guardar Vuelta #${vueltas.length > 0 ? Math.max(...vueltas.map((v) => v.numero_vuelta)) + 1 : 1}`}
+                    </span>
+                  </button>
+                </form>
+              )}
 
               {vueltas.length > 0 && (
-                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Registradas hoy</div>
                   {vueltas.map((v) => (
                     <div
                       key={v.id}
-                      className="flex items-center justify-between bg-slate-950/80 border border-slate-800/80 rounded-xl px-3 py-2 text-xs"
+                      className="flex items-center justify-between bg-[#F3F5F8] border border-slate-200/80 rounded-xl px-3.5 py-2.5 text-xs"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="shrink-0 font-mono font-bold text-[11px] bg-indigo-950 text-indigo-300 border border-indigo-800/70 px-2 py-0.5 rounded-md">
+                        <span className="shrink-0 font-mono font-bold text-[11px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-lg">
                           V{v.numero_vuelta}
                         </span>
                         <div className="min-w-0">
-                          <div className="font-bold text-white flex items-center gap-1.5">
-                            <Package className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                            <Package className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                             <span>{v.cantidad_sg} SG</span>
-                            <span className="text-[10px] font-normal text-slate-500">
+                            <span className="text-[11px] font-normal text-slate-500">
                               • {new Date(v.created_at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}
                             </span>
                           </div>
-                          {v.observacion && (
-                            <p className="text-[10px] text-slate-400 truncate">{v.observacion}</p>
-                          )}
+                          {v.observacion && <p className="text-[11px] text-slate-500 truncate">{v.observacion}</p>}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => handleDeleteVuelta(v)}
-                        className="p-1.5 text-slate-500 hover:text-red-400 transition-colors shrink-0"
+                        className="p-1.5 text-slate-400 hover:text-red-600 shrink-0"
                         title="Eliminar vuelta"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   ))}
                 </div>
               )}
             </div>
-          )}
-
-          {/* Grilla de Telemetría */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl">
-              <div className="flex items-center space-x-1.5 text-slate-400 text-[11px] mb-1">
-                <Navigation className="w-3.5 h-3.5 text-blue-400" />
-                <span>Velocímetro</span>
-              </div>
-              <div className="text-lg font-bold text-white">{speedKmh} <span className="text-xs text-slate-400 font-normal">km/h</span></div>
-            </div>
-
-            <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl">
-              <div className="flex items-center space-x-1.5 text-slate-400 text-[11px] mb-1">
-                <BadgeCheck className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Precisión GPS</span>
-              </div>
-              <div className="text-lg font-bold text-white">±{gpsAccuracy.toFixed(0)} <span className="text-xs text-slate-400 font-normal">metros</span></div>
-            </div>
-
-            <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl">
-              <div className="flex items-center space-x-1.5 text-slate-400 text-[11px] mb-1">
-                <Battery className="w-3.5 h-3.5 text-amber-400" />
-                <span>Batería</span>
-              </div>
-              <div className="text-lg font-bold text-white">{batteryLevel}%</div>
-            </div>
-
-            <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl">
-              <div className="flex items-center space-x-1.5 text-slate-400 text-[11px] mb-1">
-                {isOnline ? <Wifi className="w-3.5 h-3.5 text-emerald-400" /> : <WifiOff className="w-3.5 h-3.5 text-red-400" />}
-                <span>Red & Cola</span>
-              </div>
-              <div className="text-xs font-bold text-white mt-1">
-                {isOnline ? 'En línea' : 'Sin Señal'} {pendingQueueCount > 0 && `(${pendingQueueCount} p.)`}
-              </div>
-            </div>
           </div>
-
-          <div className="text-[11px] text-center text-slate-500 space-y-0.5">
-            <div>Último reporte exitoso: <span className="text-slate-400">{lastTransmittedTime}</span></div>
-            <div className="text-[10px] text-slate-600">
-              v1.4 • {HAS_NATIVE_BG_SERVICE ? 'Servicio 2do Plano Nativo' : 'Modo Web'}
-            </div>
-          </div>
-
-          <div className="flex-1" />
-
-          {/* Botón Principal INICIAR / TERMINAR */}
-          <button
-            onClick={isShiftActive ? handleStopShift : handleStartShift}
-            className={`w-full py-4 rounded-2xl font-bold text-base flex items-center justify-center space-x-2 shadow-xl transition-all ${
-              isShiftActive
-                ? 'bg-red-600 hover:bg-red-500 text-white shadow-red-600/30'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/30'
-            }`}
-          >
-            {isShiftActive ? (
-              <>
-                <Square className="w-5 h-5 fill-current" />
-                <span>TERMINAR TURNO</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-5 h-5 fill-current" />
-                <span>INICIAR TURNO</span>
-              </>
-            )}
-          </button>
         </div>
       )}
 
-      {/* Modal Consentimiento de Privacidad (Chile) */}
-      {showPrivacyModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-sm w-full space-y-4">
-            <div className="flex items-center space-x-2 text-blue-400">
-              <ShieldAlert className="w-6 h-6" />
-              <h3 className="font-bold text-base text-white">Privacidad y Telemetría</h3>
+      {/* ==================== HOJA: ESTADO DEL CHOFER ==================== */}
+      {showEstadoSheet && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-md p-5 space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <h3 className="font-bold text-base text-slate-900">Seleccionar Estado</h3>
+              <button type="button" onClick={() => setShowEstadoSheet(false)} className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500">
+                <X className="w-5 h-5" />
+              </button>
             </div>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              En conformidad con la legislación laboral chilena sobre privacidad:
-              <br /><br />
-              • La geolocalización satelital se recopila **únicamente** durante el turno activo.
-              <br />
-              • Al presionar "TERMINAR TURNO", el rastreo se detiene inmediatamente.
-              <br />
-              • Solo el personal de despacho y logística tiene acceso a las coordenadas.
-            </p>
+            <div className="space-y-2">
+              {DRIVER_STATES.map((st) => {
+                const active = driverStatus === st.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => handleChangeEstado(st.id)}
+                    className={`w-full p-3.5 rounded-2xl border text-left flex items-center justify-between transition-colors ${
+                      active ? 'bg-purple-50 border-purple-400' : 'bg-[#F3F5F8] border-transparent hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className={`w-3.5 h-3.5 rounded-full ${st.color}`} />
+                      <div>
+                        <div className="text-sm font-bold text-slate-900">{st.label}</div>
+                        <div className="text-[11px] text-slate-500">{st.desc}</div>
+                      </div>
+                    </div>
+                    {active && <CheckCircle2 className="w-5 h-5 text-purple-600" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== HOJA: CHAT / MENSAJE A CENTRAL ==================== */}
+      {showChatSheet && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-md p-5 space-y-4 shadow-2xl max-h-[80dvh] flex flex-col">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-full bg-[#4F46E5] text-white flex items-center justify-center">
+                  <MessageSquare className="w-4 h-4" />
+                </div>
+                <h3 className="font-bold text-base text-slate-900">Mensaje a Central</h3>
+              </div>
+              <button type="button" onClick={() => setShowChatSheet(false)} className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2 min-h-[100px]">
+              {sentMessages.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-6">
+                  Escribe un aviso o reporte rápido y llegará directo al panel de despacho central.
+                </p>
+              ) : (
+                sentMessages.map((m, idx) => (
+                  <div key={idx} className="bg-indigo-50 border border-indigo-100 rounded-2xl px-3.5 py-2.5 text-xs text-slate-800">
+                    <div className="font-medium">{m.text}</div>
+                    <div className="text-[10px] text-slate-400 text-right mt-1">{m.time} • Enviado</div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form onSubmit={handleSendChat} className="flex items-center gap-2">
+              <input
+                type="text"
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                placeholder="Ej: Llegué a local, esperando carga..."
+                className="flex-1 bg-[#F3F5F8] border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                required
+              />
+              <button
+                type="submit"
+                disabled={sendingChat || !chatText.trim()}
+                className="px-4 py-2.5 rounded-xl bg-[#4F46E5] hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== HOJA: AJUSTES Y CUENTA ==================== */}
+      {showSettingsSheet && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[800] flex items-end sm:items-center justify-center">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <h3 className="font-bold text-base text-slate-900">Configuración</h3>
+              <button type="button" onClick={() => setShowSettingsSheet(false)} className="p-1.5 rounded-full hover:bg-slate-100 text-slate-500">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="bg-[#F3F5F8] rounded-2xl p-4 space-y-1.5 text-xs">
+              <div className="font-bold text-slate-900 text-sm">{driverName}</div>
+              <div className="text-slate-500 font-mono">RUT: {driverRut}</div>
+              <div className="flex items-center justify-between pt-2 border-t border-slate-200/80 mt-2">
+                <span className="text-slate-600">Patente oficial:</span>
+                <span className="font-mono font-black text-slate-900">{finalDisplayPatente || 'SIN ASIGNAR'}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-600">Modo motor GPS:</span>
+                <span className="font-semibold text-emerald-700">
+                  {HAS_NATIVE_BG_SERVICE ? 'Servicio 2do Plano Nativo' : 'Modo Web'}
+                </span>
+              </div>
+            </div>
+
             <button
-              onClick={async () => {
-                localStorage.setItem('chile_privacy_consent', 'true');
-                setShowPrivacyModal(false);
-                await completeUserLogin();
+              type="button"
+              onClick={() => {
+                setShowSettingsSheet(false);
+                setShowBatteryGuide(true);
               }}
-              className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-xl text-xs"
+              className="w-full p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 font-semibold text-xs flex items-center justify-between"
             >
-              ACEPTO Y COMPRENDO
+              <span className="flex items-center gap-2">
+                <HelpCircle className="w-4 h-4 text-amber-600" />
+                Guía de batería en segundo plano (Samsung / Xiaomi / etc.)
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 font-bold text-xs flex items-center justify-center gap-2"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Cerrar sesión</span>
             </button>
           </div>
         </div>
       )}
 
-      {/* Modal Guía de Batería por Marca */}
+      {/* ==================== MODAL: GUÍA DE BATERÍA ==================== */}
       {showBatteryGuide && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-sm w-full space-y-4 max-h-[85vh] overflow-y-auto">
-            <h3 className="font-bold text-sm text-white flex items-center gap-1.5">
-              <HelpCircle className="w-4 h-4 text-amber-400" />
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[850] flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-3xl p-5 max-w-sm w-full space-y-4 max-h-[85dvh] overflow-y-auto shadow-2xl">
+            <h3 className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
+              <HelpCircle className="w-4 h-4 text-amber-500" />
               Ahorro de Batería por Fabricante
             </h3>
-            
-            <div className="flex space-x-1 bg-slate-950 p-1 rounded-xl">
+
+            <div className="flex space-x-1 bg-[#F3F5F8] p-1 rounded-xl">
               {(['samsung', 'xiaomi', 'huawei', 'motorola'] as const).map((brand) => (
                 <button
                   key={brand}
                   onClick={() => setSelectedBrand(brand)}
-                  className={`flex-1 py-1 text-[11px] font-bold rounded-lg capitalize ${
-                    selectedBrand === brand ? 'bg-blue-600 text-white' : 'text-slate-400'
+                  className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg capitalize ${
+                    selectedBrand === brand ? 'bg-blue-600 text-white shadow' : 'text-slate-600'
                   }`}
                 >
                   {brand}
@@ -1442,41 +1877,53 @@ export default function App() {
               ))}
             </div>
 
-            <div className="text-xs text-slate-300 space-y-2 bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+            <div className="text-xs text-slate-700 space-y-2 bg-[#F3F5F8] p-3.5 rounded-xl">
               {selectedBrand === 'samsung' && (
                 <>
-                  <p>1. Ajustes &gt; Cuidado del dispositivo &gt; Batería.</p>
-                  <p>2. "Límites de uso en segundo plano" &gt; "Aplicaciones que nunca se suspenden".</p>
-                  <p>3. Agregar **GPS Conductor**.</p>
+                  <p className="font-bold text-slate-900">Samsung (One UI):</p>
+                  <ol className="list-decimal pl-4 space-y-1">
+                    <li>Ajustes &gt; Aplicaciones &gt; <strong>GPS Conductor</strong>.</li>
+                    <li>Batería &gt; Seleccionar <strong>Sin restricciones</strong>.</li>
+                    <li>Permisos &gt; Ubicación &gt; <strong>Permitir todo el tiempo</strong>.</li>
+                  </ol>
                 </>
               )}
               {selectedBrand === 'xiaomi' && (
                 <>
-                  <p>1. Ajustes &gt; Aplicaciones &gt; GPS Conductor.</p>
-                  <p>2. Activar **Inicio Automático**.</p>
-                  <p>3. En Ahorro de batería, seleccionar **Sin restricciones**.</p>
+                  <p className="font-bold text-slate-900">Xiaomi / Redmi / Poco:</p>
+                  <ol className="list-decimal pl-4 space-y-1">
+                    <li>Ajustes &gt; Aplicaciones &gt; <strong>GPS Conductor</strong>.</li>
+                    <li>Activar <strong>Inicio automático</strong>.</li>
+                    <li>Ahorro de batería &gt; <strong>Sin restricciones</strong>.</li>
+                  </ol>
                 </>
               )}
               {selectedBrand === 'huawei' && (
                 <>
-                  <p>1. Ajustes &gt; Batería &gt; Inicio de aplicaciones.</p>
-                  <p>2. Desactivar automático en GPS Conductor.</p>
-                  <p>3. Activar manualmente: Ejecutar en segundo plano.</p>
+                  <p className="font-bold text-slate-900">Huawei / Honor:</p>
+                  <ol className="list-decimal pl-4 space-y-1">
+                    <li>Ajustes &gt; Batería &gt; Inicio de aplicaciones.</li>
+                    <li>Desactivar <strong>Gestionar automáticamente</strong> en GPS Conductor.</li>
+                    <li>Activar Inicio automático y Ejecución en segundo plano.</li>
+                  </ol>
                 </>
               )}
               {selectedBrand === 'motorola' && (
                 <>
-                  <p>1. Ajustes &gt; Apps &gt; GPS Conductor &gt; Batería.</p>
-                  <p>2. Seleccionar opción **Sin restricciones**.</p>
+                  <p className="font-bold text-slate-900">Motorola / Android Puro:</p>
+                  <ol className="list-decimal pl-4 space-y-1">
+                    <li>Ajustes &gt; Apps &gt; <strong>GPS Conductor</strong>.</li>
+                    <li>Uso de batería &gt; Seleccionar <strong>Sin restricciones</strong>.</li>
+                  </ol>
                 </>
               )}
             </div>
 
             <button
               onClick={() => setShowBatteryGuide(false)}
-              className="w-full bg-slate-800 hover:bg-slate-700 text-white font-semibold py-2.5 rounded-xl text-xs"
+              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 rounded-xl text-xs"
             >
-              Cerrar Guía
+              ENTENDIDO
             </button>
           </div>
         </div>
