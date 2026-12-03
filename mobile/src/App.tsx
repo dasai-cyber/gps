@@ -292,13 +292,14 @@ export default function App() {
   const [editSgVal, setEditSgVal] = useState<string>('');
   const [editObsVal, setEditObsVal] = useState<string>('');
 
-  // Chat / Mensaje a Central (bidireccional en tiempo real)
+  // Chat / Mensaje a Central (bidireccional en tiempo real con lectura persistente)
   const [chatText, setChatText] = useState<string>('');
   const [sendingChat, setSendingChat] = useState<boolean>(false);
   const [chatMessages, setChatMessages] = useState<
     Array<{ id: string; sender: 'driver' | 'central'; text: string; time: string }>
   >([]);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
+  const [latestUnreadCentral, setLatestUnreadCentral] = useState<{ id: string; text: string; time: string } | null>(null);
 
   // Referencias
   const trackingIntervalRef = useRef<any>(null);
@@ -306,17 +307,59 @@ export default function App() {
   const lastNativeTimeStrRef = useRef<string>('');
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const lastOpsLocSyncRef = useRef<number>(0);
-  const seenCentralIdsRef = useRef<Set<string>>(new Set());
+  const alertedCentralIdsRef = useRef<Set<string>>(new Set());
   const chatSheetOpenRef = useRef<boolean>(false);
   const chatScrollEndRef = useRef<HTMLDivElement | null>(null);
+  const refreshChatRef = useRef<(() => Promise<void>) | null>(null);
+
+  const playChimeAndVibrate = () => {
+    try {
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        navigator.vibrate([220, 100, 220]);
+      }
+    } catch (_) {}
+    try {
+      const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.12);
+        gain.gain.setValueAtTime(0.12, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.35);
+      }
+    } catch (_) {}
+  };
+
+  const markCentralMessagesRead = (msgs: Array<{ id: string; sender: 'driver' | 'central' }>, drvId: string) => {
+    if (!drvId) return;
+    try {
+      const key = `gps_read_central_ids_${drvId}`;
+      const prev: string[] = JSON.parse(localStorage.getItem(key) || '[]');
+      const set = new Set<string>(prev);
+      msgs.forEach((m) => {
+        if (m.sender === 'central') set.add(m.id);
+      });
+      localStorage.setItem(key, JSON.stringify(Array.from(set).slice(-120)));
+    } catch (_) {}
+    setUnreadChatCount(0);
+    setLatestUnreadCentral(null);
+  };
 
   useEffect(() => {
     chatSheetOpenRef.current = showChatSheet;
     if (showChatSheet) {
-      setUnreadChatCount(0);
-      setTimeout(() => chatScrollEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+      refreshChatRef.current?.();
+      markCentralMessagesRead(chatMessages, driverId);
+      setTimeout(() => chatScrollEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 120);
     }
-  }, [showChatSheet, chatMessages.length]);
+  }, [showChatSheet, chatMessages.length, driverId]);
 
   const showToast = (text: string, type: 'ok' | 'err' | 'warn' = 'ok') => {
     setToastMsg({ type, text });
@@ -1515,8 +1558,6 @@ export default function App() {
   useEffect(() => {
     if (!isLoggedIn || !driverId) return;
 
-    let initialLoaded = false;
-
     const loadChatHistory = async () => {
       try {
         const { data, error } = await supabase
@@ -1545,35 +1586,46 @@ export default function App() {
           };
         });
 
-        // Detectar nuevas respuestas de central llegadas después de la carga inicial
-        if (!initialLoaded) {
-          mapped.forEach((m) => {
-            if (m.sender === 'central') seenCentralIdsRef.current.add(m.id);
-          });
-          initialLoaded = true;
+        setChatMessages(mapped);
+
+        if (chatSheetOpenRef.current) {
+          markCentralMessagesRead(mapped, driverId);
         } else {
-          let newlyArrivedCentral: { id: string; text: string } | null = null;
-          mapped.forEach((m) => {
-            if (m.sender === 'central' && !seenCentralIdsRef.current.has(m.id)) {
-              seenCentralIdsRef.current.add(m.id);
-              newlyArrivedCentral = { id: m.id, text: m.text };
-              if (!chatSheetOpenRef.current) {
-                setUnreadChatCount((c) => c + 1);
-              }
+          let readSet = new Set<string>();
+          try {
+            const saved: string[] = JSON.parse(localStorage.getItem(`gps_read_central_ids_${driverId}`) || '[]');
+            readSet = new Set(saved);
+          } catch (_) {}
+
+          const unreadCentral = mapped.filter((m) => m.sender === 'central' && !readSet.has(m.id));
+          setUnreadChatCount(unreadCentral.length);
+
+          if (unreadCentral.length > 0) {
+            const latest = unreadCentral[unreadCentral.length - 1];
+            setLatestUnreadCentral({ id: latest.id, text: latest.text, time: latest.time });
+
+            if (!alertedCentralIdsRef.current.has(latest.id)) {
+              alertedCentralIdsRef.current.add(latest.id);
+              playChimeAndVibrate();
             }
-          });
-          if (newlyArrivedCentral) {
-            const msgText = (newlyArrivedCentral as { id: string; text: string }).text;
-            showToast(`💬 Central: ${msgText}`, 'ok');
+          } else {
+            setLatestUnreadCentral(null);
           }
         }
-
-        setChatMessages(mapped);
       } catch (_) {}
     };
 
+    refreshChatRef.current = loadChatHistory;
     loadChatHistory();
-    const poll = setInterval(loadChatHistory, 6000);
+    const poll = setInterval(loadChatHistory, 4000);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        loadChatHistory();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', loadChatHistory);
 
     const chatChannel = supabase
       .channel(`driver-chat-${driverId}`)
@@ -1591,6 +1643,8 @@ export default function App() {
 
     return () => {
       clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', loadChatHistory);
       supabase.removeChannel(chatChannel);
     };
   }, [isLoggedIn, driverId]);
@@ -1884,6 +1938,32 @@ export default function App() {
         </div>
       </header>
 
+      {/* Banner persistente de mensaje nuevo desde Central (visible hasta abrir Chat) */}
+      {latestUnreadCentral && !showChatSheet && (
+        <button
+          type="button"
+          onClick={() => setShowChatSheet(true)}
+          className="shrink-0 w-full bg-[#2B1055] text-white px-4 py-2.5 flex items-center justify-between gap-2.5 shadow-lg border-b border-[#FF4FA3]/40 text-left active:opacity-90 z-20"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#E62E8A] to-[#FF4FA3] flex items-center justify-center shrink-0 animate-pulse">
+              <MessageSquare className="w-3.5 h-3.5 text-white" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[11px] font-black text-[#FF85C0] leading-tight">
+                Nuevo mensaje de Central • {latestUnreadCentral.time}
+              </div>
+              <div className="text-xs font-semibold text-white truncate">
+                {latestUnreadCentral.text}
+              </div>
+            </div>
+          </div>
+          <span className="shrink-0 text-[11px] font-bold bg-white/15 px-2.5 py-1 rounded-full">
+            Ver
+          </span>
+        </button>
+      )}
+
       {/* Contenido Principal: Widgets o Mapa en Vivo */}
       {activeView === 'widgets' ? (
         <main className="flex-1 overflow-y-auto px-4 pt-3 pb-5 space-y-3 max-w-md mx-auto w-full">
@@ -1934,8 +2014,8 @@ export default function App() {
               </div>
               <div>
                 <div className="text-[15px] font-semibold text-[#2B1055] leading-tight">Chat</div>
-                <div className="text-xs text-[#6B548A] mt-0.5 truncate">
-                  {unreadChatCount > 0 ? 'Nueva respuesta de central' : 'Mensaje a central'}
+                <div className={`text-xs mt-0.5 truncate ${unreadChatCount > 0 ? 'text-[#C81D77] font-bold' : 'text-[#6B548A]'}`}>
+                  {latestUnreadCentral ? `Central: ${latestUnreadCentral.text}` : 'Mensaje a central'}
                 </div>
               </div>
             </button>
@@ -2446,6 +2526,15 @@ export default function App() {
                 <HelpCircle className="w-4 h-4 text-[#E62E8A]" />
                 Guía de batería en segundo plano (Samsung / Xiaomi / etc.)
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="w-full p-3.5 rounded-2xl bg-[#F7F3FC] border border-[#DCCBF6] text-[#5B14E5] font-bold text-xs flex items-center justify-center gap-2"
+            >
+              <RotateCw className="w-4 h-4" />
+              <span>Recargar app / Actualizar pantalla</span>
             </button>
 
             <button
