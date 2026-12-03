@@ -794,6 +794,9 @@ export default function App() {
         patente: finalPatente,
         vehiculoTipo,
       });
+
+      // Registrar inicio de turno en la categoría separada "gps" de OpsDasai
+      await syncVueltasToOpsDasai([], { shiftIdOverride: newShift.id, isStartingShift: true });
     } catch (err: any) {
       alert('Error iniciando turno: ' + (err?.message || err));
     }
@@ -821,12 +824,16 @@ export default function App() {
     }
   }, [isShiftActive, activeShiftId]);
 
-  // Sincronizar automáticamente las vueltas y SG con la tabla public.servicios de OpsDasai (V1..V7, SG1..SG7, PUNTOS, HORARIO)
+  // Sincronizar automáticamente la jornada y vueltas del chofer en la categoría exclusiva "gps" de OpsDasai
+  // (separada 100% de Supermercado, Paquetería y DHL)
   const syncVueltasToOpsDasai = async (
     currentVueltas: ShiftVuelta[],
-    options?: { isClosingShift?: boolean; latestObs?: string }
+    options?: { shiftIdOverride?: string; isStartingShift?: boolean; isClosingShift?: boolean; latestObs?: string }
   ): Promise<boolean> => {
     try {
+      const targetShiftId = options?.shiftIdOverride || activeShiftId;
+      if (!targetShiftId) return false;
+
       const now = new Date();
       const todayCl = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'America/Santiago',
@@ -843,10 +850,12 @@ export default function App() {
 
       const plateClean = selectedPatente.toUpperCase().trim();
       const nameClean = (driverName || '').toUpperCase().trim();
+      const recordId = `gps-${targetShiftId}`;
 
-      // Ordenar vueltas por número y armar campos v1..v7 y sg1..sg7 que lee OpsDasai
+      // Ordenar vueltas por número y armar campos v1..v7 y sg1..sg7
       const sorted = [...currentVueltas].sort((a, b) => a.numero_vuelta - b.numero_vuelta);
       const vFields: Record<string, string> = {};
+      const notasList: string[] = [];
       let totalSg = 0;
       for (let i = 1; i <= 7; i++) {
         const item = sorted[i - 1];
@@ -854,94 +863,51 @@ export default function App() {
           vFields[`v${i}`] = 'OK';
           vFields[`sg${i}`] = String(item.cantidad_sg);
           totalSg += item.cantidad_sg || 0;
+          if (item.observacion) notasList.push(`V${item.numero_vuelta}: ${item.observacion}`);
         } else {
           vFields[`v${i}`] = '';
           vFields[`sg${i}`] = '';
         }
       }
 
-      // Buscar si ya existe un servicio de hoy en OpsDasai para esta patente o conductor
-      const { data: todayRows } = await supabase
+      // Buscar registro existente en categoría "gps" para este turno (nunca toca Supermercado/Paquetería/DHL)
+      const { data: existing } = await supabase
         .from('servicios')
         .select('id, data')
-        .eq('data->>fecha', todayCl);
+        .eq('id', recordId)
+        .maybeSingle();
 
-      const existing = (todayRows || []).find((row: any) => {
-        const rp = (row.data?.patente || '').toUpperCase().trim();
-        const rn = (row.data?.asignadoA || '').toUpperCase().trim();
-        return (plateClean && rp === plateClean) || (nameClean && rn === nameClean);
-      });
+      const obsResumen = notasList.join(' | ') || options?.latestObs || existing?.data?.observacion || '';
 
-      if (existing) {
-        const updatedData = {
-          ...existing.data,
-          ...vFields,
-          sg: vFields.sg1 || existing.data?.sg || '',
-          puntos: String(totalSg),
-          horaInicio: existing.data?.horaInicio || horaCl,
-          ...(options?.isClosingShift ? { horaTermino: horaCl } : {}),
-        };
-        const { error: updErr } = await supabase
-          .from('servicios')
-          .update({ data: updatedData })
-          .eq('id', existing.id);
-        return !updErr;
-      }
-
-      // Si no existía servicio de hoy en OpsDasai y hay vueltas registradas, crearlo automáticamente
-      if (sorted.length === 0) return false;
-
-      // Detectar categoría oficial del técnico (Paquetería / DHL / Supermercado)
-      let categoria = 'coordinacion';
-      let prefix = 'coord';
-      let defaultLocal = options?.latestObs || 'SUPERMERCADO';
-      let comunaTech = '';
-      try {
-        const cleanRut = (driverRut || '').replace(/[^0-9kK]/g, '').toUpperCase();
-        const { data: tecnicos } = await supabase.from('tecnicos').select('data').limit(100);
-        const match = (tecnicos || []).find(
-          (t: any) => (t.data?.rut || '').replace(/[^0-9kK]/g, '').toUpperCase() === cleanRut
-        );
-        const tipoServ = (match?.data?.tipoServicio || '').toLowerCase();
-        comunaTech = match?.data?.comuna || '';
-        if (tipoServ.includes('paquet')) {
-          categoria = 'paqueteria';
-          prefix = 'paq';
-          defaultLocal = options?.latestObs || 'PAQUETERIA';
-        } else if (tipoServ.includes('dhl')) {
-          categoria = 'dhl';
-          prefix = 'dhl';
-          defaultLocal = options?.latestObs || 'DHL';
-        }
-      } catch (_) {}
-
-      const newId = `${prefix}-${Date.now()}`;
-      const newServiceData = {
+      const payloadData = {
+        ...(existing?.data || {}),
         ...vFields,
         sg: vFields.sg1 || '',
-        type: categoria,
-        categoria,
-        fecha: todayCl,
-        folio: '',
-        local: defaultLocal,
-        comuna: comunaTech,
-        puntos: String(totalSg),
+        type: 'gps',
+        categoria: 'gps',
+        shift_id: targetShiftId,
+        driver_id: driverId,
+        rut: driverRut,
+        fecha: existing?.data?.fecha || todayCl,
         patente: plateClean,
-        vueltas: String(sorted.length),
-        valorDia: '',
-        vehiculo: vehiculoTipo || 'Furgón',
-        adicional: '',
         asignadoA: nameClean,
-        horaInicio: horaCl,
-        horaTermino: options?.isClosingShift ? horaCl : '',
+        vehiculo: vehiculoTipo || 'Vehículo de Flota',
+        vueltas: String(sorted.length),
+        puntos: String(totalSg),
+        observacion: obsResumen,
+        local: obsResumen || existing?.data?.local || 'GPS EN RUTA',
+        estado: options?.isClosingShift ? 'Finalizado' : 'En ruta',
+        horaInicio: existing?.data?.horaInicio || horaCl,
+        horaTermino: options?.isClosingShift ? horaCl : (existing?.data?.horaTermino || ''),
       };
 
-      const { error: insErr } = await supabase
+      const { error } = await supabase
         .from('servicios')
-        .insert({ id: newId, data: newServiceData });
-      return !insErr;
+        .upsert({ id: recordId, data: payloadData });
+
+      return !error;
     } catch (e) {
-      console.warn('Error sincronizando vueltas con OpsDasai:', e);
+      console.warn('Error sincronizando categoría GPS en OpsDasai:', e);
       return false;
     }
   };
@@ -1039,7 +1005,7 @@ export default function App() {
         // Cerrar cualquier turno restante para este conductor
         await supabase.from('shifts').update({ fin: now }).eq('driver_id', driverId).is('fin', null);
       }
-      if (vueltas.length > 0) {
+      if (activeShiftId) {
         await syncVueltasToOpsDasai(vueltas, { isClosingShift: true });
       }
     } catch (_) {}
