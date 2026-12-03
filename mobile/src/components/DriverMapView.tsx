@@ -17,6 +17,7 @@ interface DriverMapViewProps {
   accuracy: number;
   patente: string;
   vueltasCount: number;
+  unreadChatCount?: number;
   onSendSOS: () => void;
   onOpenEstado: () => void;
   onOpenChat: () => void;
@@ -31,6 +32,7 @@ export default function DriverMapView({
   accuracy,
   patente,
   vueltasCount,
+  unreadChatCount = 0,
   onSendSOS,
   onOpenEstado,
   onOpenChat,
@@ -212,10 +214,15 @@ export default function DriverMapView({
           <button
             type="button"
             onClick={onOpenChat}
-            className="w-12 h-12 rounded-full bg-gradient-to-br from-[#9C27B0] to-[#C835B9] text-white shadow-lg shadow-[#A824C9]/30 border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
+            className="relative w-12 h-12 rounded-full bg-gradient-to-br from-[#9C27B0] to-[#C835B9] text-white shadow-lg shadow-[#A824C9]/30 border-2 border-white flex items-center justify-center active:scale-95 transition-transform"
             title="Mensaje a central"
           >
             <MessageSquare className="w-5 h-5" />
+            {unreadChatCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-[#EF4444] text-white text-[10px] font-bold flex items-center justify-center border border-white animate-bounce">
+                {unreadChatCount}
+              </span>
+            )}
           </button>
 
           <button

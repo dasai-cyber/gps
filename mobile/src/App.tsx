@@ -292,10 +292,13 @@ export default function App() {
   const [editSgVal, setEditSgVal] = useState<string>('');
   const [editObsVal, setEditObsVal] = useState<string>('');
 
-  // Chat / Mensaje a Central
+  // Chat / Mensaje a Central (bidireccional en tiempo real)
   const [chatText, setChatText] = useState<string>('');
   const [sendingChat, setSendingChat] = useState<boolean>(false);
-  const [sentMessages, setSentMessages] = useState<Array<{ text: string; time: string }>>([]);
+  const [chatMessages, setChatMessages] = useState<
+    Array<{ id: string; sender: 'driver' | 'central'; text: string; time: string }>
+  >([]);
+  const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
 
   // Referencias
   const trackingIntervalRef = useRef<any>(null);
@@ -303,6 +306,17 @@ export default function App() {
   const lastNativeTimeStrRef = useRef<string>('');
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const lastOpsLocSyncRef = useRef<number>(0);
+  const seenCentralIdsRef = useRef<Set<string>>(new Set());
+  const chatSheetOpenRef = useRef<boolean>(false);
+  const chatScrollEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    chatSheetOpenRef.current = showChatSheet;
+    if (showChatSheet) {
+      setUnreadChatCount(0);
+      setTimeout(() => chatScrollEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+    }
+  }, [showChatSheet, chatMessages.length]);
 
   const showToast = (text: string, type: 'ok' | 'err' | 'warn' = 'ok') => {
     setToastMsg({ type, text });
@@ -1497,6 +1511,90 @@ export default function App() {
     }
   };
 
+  // Cargar historial de chat y escuchar respuestas de central en tiempo real
+  useEffect(() => {
+    if (!isLoggedIn || !driverId) return;
+
+    let initialLoaded = false;
+
+    const loadChatHistory = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('alerts')
+          .select('id, detalle, created_at')
+          .eq('driver_id', driverId)
+          .order('created_at', { ascending: false })
+          .limit(60);
+
+        if (error || !data) return;
+
+        const relevant = data
+          .filter(
+            (row: any) =>
+              row.detalle?.origen === 'chat_conductor' || row.detalle?.origen === 'respuesta_central'
+          )
+          .reverse();
+
+        const mapped = relevant.map((row: any) => {
+          const dt = getChileDateTime(row.created_at);
+          return {
+            id: String(row.id),
+            sender: (row.detalle?.origen === 'respuesta_central' ? 'central' : 'driver') as 'driver' | 'central',
+            text: String(row.detalle?.alerta || ''),
+            time: dt.hora,
+          };
+        });
+
+        // Detectar nuevas respuestas de central llegadas después de la carga inicial
+        if (!initialLoaded) {
+          mapped.forEach((m) => {
+            if (m.sender === 'central') seenCentralIdsRef.current.add(m.id);
+          });
+          initialLoaded = true;
+        } else {
+          let newlyArrivedCentral: { id: string; text: string } | null = null;
+          mapped.forEach((m) => {
+            if (m.sender === 'central' && !seenCentralIdsRef.current.has(m.id)) {
+              seenCentralIdsRef.current.add(m.id);
+              newlyArrivedCentral = { id: m.id, text: m.text };
+              if (!chatSheetOpenRef.current) {
+                setUnreadChatCount((c) => c + 1);
+              }
+            }
+          });
+          if (newlyArrivedCentral) {
+            const msgText = (newlyArrivedCentral as { id: string; text: string }).text;
+            showToast(`💬 Central: ${msgText}`, 'ok');
+          }
+        }
+
+        setChatMessages(mapped);
+      } catch (_) {}
+    };
+
+    loadChatHistory();
+    const poll = setInterval(loadChatHistory, 6000);
+
+    const chatChannel = supabase
+      .channel(`driver-chat-${driverId}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'alerts', filter: `driver_id=eq.${driverId}` },
+        (payload: any) => {
+          const row = payload.new;
+          if (row?.detalle?.origen === 'respuesta_central' || row?.detalle?.origen === 'chat_conductor') {
+            loadChatHistory();
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      clearInterval(poll);
+      supabase.removeChannel(chatChannel);
+    };
+  }, [isLoggedIn, driverId]);
+
   // Widget: Enviar Chat / Nota a Central (tabla alerts + categoría gps OpsDasai)
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1505,21 +1603,25 @@ export default function App() {
     setSendingChat(true);
     try {
       const dt = getChileDateTime();
-      await supabase.from('alerts').insert({
-        shift_id: activeShiftId || null,
-        driver_id: driverId || null,
-        tipo: 'sin_senal',
-        detalle: {
-          origen: 'chat_conductor',
-          motivo: `💬 Mensaje de ${driverName} (${selectedPatente})`,
-          alerta: msg,
-          lat: currentCoords.lat,
-          lng: currentCoords.lng,
-          fecha: dt.fecha,
-          hora: dt.horaExacta,
-        },
-        atendida: false,
-      });
+      const { data: inserted } = await supabase
+        .from('alerts')
+        .insert({
+          shift_id: activeShiftId || null,
+          driver_id: driverId || null,
+          tipo: 'sin_senal',
+          detalle: {
+            origen: 'chat_conductor',
+            motivo: `💬 Mensaje de ${driverName} (${selectedPatente})`,
+            alerta: msg,
+            lat: currentCoords.lat,
+            lng: currentCoords.lng,
+            fecha: dt.fecha,
+            hora: dt.horaExacta,
+          },
+          atendida: false,
+        })
+        .select('id')
+        .single();
 
       await syncVueltasToOpsDasai(vueltas, {
         chatEntry: {
@@ -1537,9 +1639,12 @@ export default function App() {
         },
       });
 
-      setSentMessages((prev) => [{ text: msg, time: dt.hora }, ...prev]);
+      setChatMessages((prev) => [
+        ...prev,
+        { id: String(inserted?.id || Date.now()), sender: 'driver', text: msg, time: dt.hora },
+      ]);
       setChatText('');
-      showToast('Mensaje enviado y guardado en GPS', 'ok');
+      showToast('Mensaje enviado a central', 'ok');
     } catch (_) {
       showToast('Error al enviar mensaje.', 'err');
     } finally {
@@ -1815,14 +1920,23 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowChatSheet(true)}
-              className="bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(91,20,229,0.06)] border border-[#EAE0FA] text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
+              className="relative bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(91,20,229,0.06)] border border-[#EAE0FA] text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
             >
-              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#9C27B0] to-[#C835B9] text-white flex items-center justify-center shadow-sm shadow-[#A824C9]/25">
-                <MessageSquare className="w-5 h-5" />
+              <div className="flex items-center justify-between w-full">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#9C27B0] to-[#C835B9] text-white flex items-center justify-center shadow-sm shadow-[#A824C9]/25">
+                  <MessageSquare className="w-5 h-5" />
+                </div>
+                {unreadChatCount > 0 && (
+                  <span className="min-w-[22px] h-5 px-1.5 rounded-full bg-[#EF4444] text-white text-[11px] font-black flex items-center justify-center animate-bounce shadow">
+                    {unreadChatCount}
+                  </span>
+                )}
               </div>
               <div>
                 <div className="text-[15px] font-semibold text-[#2B1055] leading-tight">Chat</div>
-                <div className="text-xs text-[#6B548A] mt-0.5 truncate">Mensaje a central</div>
+                <div className="text-xs text-[#6B548A] mt-0.5 truncate">
+                  {unreadChatCount > 0 ? 'Nueva respuesta de central' : 'Mensaje a central'}
+                </div>
               </div>
             </button>
           </div>
@@ -1928,6 +2042,7 @@ export default function App() {
           accuracy={gpsAccuracy}
           patente={finalDisplayPatente}
           vueltasCount={vueltas.length}
+          unreadChatCount={unreadChatCount}
           onSendSOS={handleSendSOS}
           onOpenEstado={() => setShowEstadoSheet(true)}
           onOpenChat={() => setShowChatSheet(true)}
@@ -2236,19 +2351,40 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-2 min-h-[100px]">
-              {sentMessages.length === 0 ? (
+            <div className="flex-1 overflow-y-auto space-y-2.5 min-h-[160px] pr-1">
+              {chatMessages.length === 0 ? (
                 <p className="text-xs text-[#8A73A8] text-center py-6">
-                  Escribe un aviso o reporte rápido y quedará guardado en la categoría GPS y enviado a central.
+                  Escribe un aviso o consulta y central te responderá aquí mismo en tiempo real.
                 </p>
               ) : (
-                sentMessages.map((m, idx) => (
-                  <div key={idx} className="bg-[#F7F0FF] border border-[#E5D4FA] rounded-2xl px-3.5 py-2.5 text-xs text-[#2B1055]">
-                    <div className="font-medium">{m.text}</div>
-                    <div className="text-[10px] text-[#8A73A8] text-right mt-1">{m.time} • Enviado</div>
+                chatMessages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`flex ${m.sender === 'driver' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs shadow-sm ${
+                        m.sender === 'driver'
+                          ? 'bg-gradient-to-r from-[#5B14E5] to-[#A824C9] text-white rounded-br-sm'
+                          : 'bg-[#F7F3FC] border border-[#DCCBF6] text-[#2B1055] rounded-bl-sm'
+                      }`}
+                    >
+                      {m.sender === 'central' && (
+                        <div className="text-[10px] font-black text-[#E62E8A] mb-0.5">Central Operaciones</div>
+                      )}
+                      <div className="font-medium break-words">{m.text}</div>
+                      <div
+                        className={`text-[10px] text-right mt-1 ${
+                          m.sender === 'driver' ? 'text-white/75' : 'text-[#8A73A8]'
+                        }`}
+                      >
+                        {m.time} {m.sender === 'driver' ? '• Enviado' : ''}
+                      </div>
+                    </div>
                   </div>
                 ))
               )}
+              <div ref={chatScrollEndRef} />
             </div>
 
             <form onSubmit={handleSendChat} className="flex items-center gap-2">

@@ -239,8 +239,110 @@ export default function DashboardPage() {
 
   const activeRouteCount = vehicles.filter((v) => v.shift_activo || v.estado_operativo === 'en_movimiento').length;
 
-  const handleAcknowledgeAlert = useCallback((alertId: string) => {
+  const handleAcknowledgeAlert = useCallback(async (alertId: string) => {
     setAlerts((prev) => prev.map((a) => (a.id === alertId ? { ...a, atendida: true } : a)));
+    if (isSupabaseConfigured && supabase) {
+      try {
+        await supabase.from('alerts').update({ atendida: true }).eq('id', alertId);
+      } catch (_) {}
+    }
+  }, []);
+
+  const handleReplyToAlert = useCallback(async (alert: AlertItem, replyText: string): Promise<boolean> => {
+    const cleanReply = replyText.trim();
+    if (!cleanReply) return false;
+
+    const now = new Date();
+    const fechaCl = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Santiago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+    const horaExactaCl = new Intl.DateTimeFormat('es-CL', {
+      timeZone: 'America/Santiago',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(now);
+
+    if (isSupabaseConfigured && supabase) {
+      try {
+        // 1. Insertar respuesta de central para que llegue en vivo a la APK del chofer
+        const { error: insertErr } = await supabase.from('alerts').insert({
+          shift_id: alert.shift_id || null,
+          driver_id: alert.driver_id || null,
+          tipo: 'sin_senal',
+          detalle: {
+            origen: 'respuesta_central',
+            motivo: '💬 Respuesta de Central',
+            alerta: cleanReply,
+            respondido_a: alert.id,
+            mensaje_original: alert.detalle?.alerta || '',
+            fecha: fechaCl,
+            hora: horaExactaCl,
+          },
+          atendida: true,
+        });
+        if (insertErr) return false;
+
+        // 2. Marcar la alerta original como atendida en Supabase y guardar referencia de respuesta
+        await supabase
+          .from('alerts')
+          .update({
+            atendida: true,
+            detalle: {
+              ...(alert.detalle || {}),
+              respuesta_central: cleanReply,
+              respondido_hora: horaExactaCl,
+            },
+          })
+          .eq('id', alert.id);
+
+        // 3. Registrar también la respuesta en la categoría "gps" de OpsDasai si tiene turno asociado
+        if (alert.shift_id) {
+          try {
+            const recordId = `gps-${alert.shift_id}`;
+            const { data: existing } = await supabase
+              .from('servicios')
+              .select('id, data')
+              .eq('id', recordId)
+              .maybeSingle();
+            if (existing?.data) {
+              const prevMensajes = Array.isArray(existing.data.mensajes) ? existing.data.mensajes : [];
+              const prevEventos = Array.isArray(existing.data.historialEventos) ? existing.data.historialEventos : [];
+              await supabase.from('servicios').upsert({
+                id: recordId,
+                data: {
+                  ...existing.data,
+                  mensajes: [
+                    ...prevMensajes,
+                    { fecha: fechaCl, hora: horaExactaCl, remitente: 'central', texto: cleanReply },
+                  ].slice(-50),
+                  totalMensajes: prevMensajes.length + 1,
+                  historialEventos: [
+                    ...prevEventos,
+                    {
+                      tipo: 'chat',
+                      fecha: fechaCl,
+                      hora: horaExactaCl,
+                      detalle: `💬 Central respondió: ${cleanReply}`,
+                    },
+                  ].slice(-100),
+                  ultimaActualizacionISO: now.toISOString(),
+                },
+              });
+            }
+          } catch (_) {}
+        }
+      } catch (_) {
+        return false;
+      }
+    }
+
+    setAlerts((prev) => prev.map((a) => (a.id === alert.id ? { ...a, atendida: true } : a)));
+    return true;
   }, []);
 
   if (!isMounted) {
@@ -294,6 +396,7 @@ export default function DashboardPage() {
           <AlertsBanner
             alerts={alerts}
             onAcknowledgeAlert={handleAcknowledgeAlert}
+            onReplyToAlert={handleReplyToAlert}
           />
 
           {/* Indicador de Trazado Histórico Activo */}
