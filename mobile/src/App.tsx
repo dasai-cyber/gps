@@ -166,6 +166,74 @@ function formatRutInput(val: string): string {
   return `${formatted}-${dv}`;
 }
 
+// Fecha y hora exacta de Chile (America/Santiago)
+function getChileDateTime(dateInput?: Date | string) {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  const validDate = Number.isNaN(d.getTime()) ? new Date() : d;
+  const fecha = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Santiago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(validDate);
+  const hora = new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(validDate);
+  const horaExacta = new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(validDate);
+  return { fecha, hora, horaExacta, iso: validDate.toISOString() };
+}
+
+// Comprimir foto para guardarla liviana en el registro de OpsDasai (categoría gps)
+function compressImageToBase64(file: File, maxDim = 640, quality = 0.65): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w >= h) {
+                h = Math.round((h * maxDim) / w);
+                w = maxDim;
+              } else {
+                w = Math.round((w * maxDim) / h);
+                h = maxDim;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return resolve(null);
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          } catch (_) {
+            resolve(null);
+          }
+        };
+        img.onerror = () => resolve(null);
+        img.src = String(reader.result || '');
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
 export default function App() {
   // Hidratación síncrona desde localStorage (cero parpadeo al reabrir)
   const initialSession = readStoredJSON<StoredSession>('gps_driver_session');
@@ -228,6 +296,7 @@ export default function App() {
   const lastLocationRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
   const lastNativeTimeStrRef = useRef<string>('');
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const lastOpsLocSyncRef = useRef<number>(0);
 
   const showToast = (text: string, type: 'ok' | 'err' | 'warn' = 'ok') => {
     setToastMsg({ type, text });
@@ -785,37 +854,54 @@ export default function App() {
     }
   };
 
-  // Sincronización con categoría exclusiva "gps" de OpsDasai
+  // Sincronización integral con categoría exclusiva "gps" de OpsDasai (tabla public.servicios)
+  // Guarda: fecha y hora exacta de inicio/término de turno, duración, vueltas/SG con timestamp,
+  // cambios de estado, mensajes de chat, fotos (con vista previa), señales SOS, última ubicación y bitácora completa.
   const syncVueltasToOpsDasai = async (
     currentVueltas: ShiftVuelta[],
-    options?: { shiftIdOverride?: string; isStartingShift?: boolean; isClosingShift?: boolean; latestObs?: string; statusOverride?: string }
+    options?: {
+      shiftIdOverride?: string;
+      isStartingShift?: boolean;
+      isClosingShift?: boolean;
+      latestObs?: string;
+      statusOverride?: string;
+      event?: {
+        tipo: 'inicio_turno' | 'fin_turno' | 'vuelta_agregada' | 'vuelta_eliminada' | 'estado' | 'sos' | 'chat' | 'foto' | 'ubicacion';
+        detalle: string;
+        lat?: number;
+        lng?: number;
+      };
+      sosEntry?: { fecha: string; hora: string; lat: number; lng: number; detalle: string };
+      chatEntry?: { fecha: string; hora: string; texto: string; lat: number; lng: number };
+      fotoEntry?: { fecha: string; hora: string; nombre: string; tamanoKb: number; lat: number; lng: number; previewBase64?: string | null };
+      ubicacionUpdate?: { lat: number; lng: number; velocidad: number; precision: number; bateria: number; fecha: string; hora: string };
+    }
   ): Promise<boolean> => {
     try {
+      const { fecha: todayCl, hora: horaCl, horaExacta: horaExactaCl, iso: nowIso } = getChileDateTime();
       const targetShiftId = options?.shiftIdOverride || activeShiftId;
-      if (!targetShiftId) return false;
+      const cleanRut = (driverRut || '').replace(/[^0-9kK]/g, '').toUpperCase() || 'SINRUT';
+      const recordId = targetShiftId ? `gps-${targetShiftId}` : `gps-dia-${todayCl}-${cleanRut}`;
 
-      const now = new Date();
-      const todayCl = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/Santiago',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(now);
-      const horaCl = new Intl.DateTimeFormat('es-CL', {
-        timeZone: 'America/Santiago',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).format(now);
-
-      const plateClean = selectedPatente.toUpperCase().trim();
-      const nameClean = (driverName || '').toUpperCase().trim();
-      const recordId = `gps-${targetShiftId}`;
+      const plateClean = selectedPatente.toUpperCase().trim() || 'SIN ASIGNAR';
+      const nameClean = (driverName || '').toUpperCase().trim() || 'CONDUCTOR';
 
       const sorted = [...currentVueltas].sort((a, b) => a.numero_vuelta - b.numero_vuelta);
       const vFields: Record<string, string> = {};
       const notasList: string[] = [];
       let totalSg = 0;
+
+      const vueltasDetalle = sorted.map((item) => {
+        const dt = getChileDateTime(item.created_at);
+        return {
+          numero: item.numero_vuelta,
+          cantidad_sg: item.cantidad_sg,
+          observacion: item.observacion || '',
+          fecha: dt.fecha,
+          hora: dt.horaExacta,
+        };
+      });
+
       for (let i = 1; i <= 7; i++) {
         const item = sorted[i - 1];
         if (item) {
@@ -835,28 +921,110 @@ export default function App() {
         .eq('id', recordId)
         .maybeSingle();
 
-      const obsResumen = notasList.join(' | ') || options?.latestObs || existing?.data?.observacion || '';
+      const prevData = (existing?.data || {}) as Record<string, any>;
+      const obsResumen = notasList.join(' | ') || options?.latestObs || prevData.observacion || '';
+
+      // Acumular historiales sin sobreescribir entradas anteriores
+      const prevEventos: any[] = Array.isArray(prevData.historialEventos) ? prevData.historialEventos : [];
+      const nextEventos = options?.event
+        ? [
+            ...prevEventos,
+            {
+              tipo: options.event.tipo,
+              fecha: todayCl,
+              hora: horaExactaCl,
+              detalle: options.event.detalle,
+              lat: options.event.lat ?? currentCoords.lat,
+              lng: options.event.lng ?? currentCoords.lng,
+            },
+          ].slice(-100)
+        : prevEventos;
+
+      const prevMensajes: any[] = Array.isArray(prevData.mensajes) ? prevData.mensajes : [];
+      const nextMensajes = options?.chatEntry ? [...prevMensajes, options.chatEntry].slice(-50) : prevMensajes;
+
+      const prevFotos: any[] = Array.isArray(prevData.fotos) ? prevData.fotos : [];
+      const nextFotos = options?.fotoEntry ? [...prevFotos, options.fotoEntry].slice(-15) : prevFotos;
+
+      const prevSos: any[] = Array.isArray(prevData.alertasSos) ? prevData.alertasSos : [];
+      const nextSos = options?.sosEntry ? [...prevSos, options.sosEntry].slice(-20) : prevSos;
+
+      // Calcular duración del turno en minutos cuando finaliza
+      const inicioISO = prevData.inicioISO || (options?.isStartingShift ? nowIso : targetShiftId ? nowIso : undefined);
+      let duracionMinutos = prevData.duracionMinutos ?? null;
+      if (options?.isClosingShift && inicioISO) {
+        const diffMs = Date.now() - new Date(inicioISO).getTime();
+        if (Number.isFinite(diffMs) && diffMs >= 0) {
+          duracionMinutos = Math.max(1, Math.round(diffMs / 60000));
+        }
+      }
+
+      const nextEstado = options?.isClosingShift
+        ? 'Finalizado'
+        : options?.statusOverride || prevData.estado || driverStatus || 'En ruta';
 
       const payloadData = {
-        ...(existing?.data || {}),
+        ...prevData,
         ...vFields,
-        sg: vFields.sg1 || '',
+        sg: vFields.sg1 || prevData.sg || '',
         type: 'gps',
         categoria: 'gps',
-        shift_id: targetShiftId,
-        driver_id: driverId,
-        rut: driverRut,
-        fecha: existing?.data?.fecha || todayCl,
+        shift_id: targetShiftId || prevData.shift_id || null,
+        driver_id: driverId || prevData.driver_id || null,
+        rut: driverRut || prevData.rut || '',
         patente: plateClean,
         asignadoA: nameClean,
-        vehiculo: vehiculoTipo || 'Vehículo de Flota',
+        vehiculo: vehiculoTipo || prevData.vehiculo || 'Vehículo de Flota',
+
+        // Fechas y horas exactas de inicio y término de turno (America/Santiago)
+        fecha: prevData.fecha || todayCl,
+        fechaInicio: prevData.fechaInicio || todayCl,
+        horaInicio: prevData.horaInicio || horaCl,
+        horaInicioExacta: prevData.horaInicioExacta || horaExactaCl,
+        inicioISO: inicioISO || nowIso,
+
+        fechaTermino: options?.isClosingShift ? todayCl : prevData.fechaTermino || '',
+        horaTermino: options?.isClosingShift ? horaCl : prevData.horaTermino || '',
+        horaTerminoExacta: options?.isClosingShift ? horaExactaCl : prevData.horaTerminoExacta || '',
+        terminoISO: options?.isClosingShift ? nowIso : prevData.terminoISO || '',
+        duracionMinutos,
+
+        // Vueltas y SG
         vueltas: String(sorted.length),
         puntos: String(totalSg),
+        vueltasDetalle,
         observacion: obsResumen,
-        local: obsResumen || existing?.data?.local || 'GPS EN RUTA',
-        estado: options?.isClosingShift ? 'Finalizado' : (options?.statusOverride || driverStatus || 'En ruta'),
-        horaInicio: existing?.data?.horaInicio || horaCl,
-        horaTermino: options?.isClosingShift ? horaCl : (existing?.data?.horaTermino || ''),
+        local: obsResumen || prevData.local || 'GPS EN RUTA',
+
+        // Estado actual del chofer
+        estado: nextEstado,
+        estadoActualizadoFecha: options?.statusOverride || options?.isClosingShift || options?.isStartingShift ? todayCl : prevData.estadoActualizadoFecha || todayCl,
+        estadoActualizadoHora: options?.statusOverride || options?.isClosingShift || options?.isStartingShift ? horaExactaCl : prevData.estadoActualizadoHora || horaExactaCl,
+
+        // Telemetría / última ubicación
+        ultimaUbicacion: options?.ubicacionUpdate || prevData.ultimaUbicacion || {
+          lat: currentCoords.lat,
+          lng: currentCoords.lng,
+          velocidad: speedKmh,
+          precision: Math.round(gpsAccuracy),
+          bateria: batteryLevel,
+          fecha: todayCl,
+          hora: horaExactaCl,
+        },
+
+        // Mensajes, fotos, SOS y bitácora completa del turno
+        mensajes: nextMensajes,
+        totalMensajes: nextMensajes.length,
+        fotos: nextFotos,
+        totalFotos: nextFotos.length,
+        alertasSos: nextSos,
+        tieneSos: nextSos.length > 0,
+        ultimoSos: nextSos.length > 0 ? nextSos[nextSos.length - 1] : prevData.ultimoSos || null,
+        historialEventos: nextEventos,
+
+        ultimaActualizacionFecha: todayCl,
+        ultimaActualizacionHora: horaExactaCl,
+        ultimaActualizacionISO: nowIso,
       };
 
       const { error } = await supabase.from('servicios').upsert({ id: recordId, data: payloadData });
@@ -865,6 +1033,26 @@ export default function App() {
       return false;
     }
   };
+
+  // Actualizar última ubicación/velocidad/batería en categoría "gps" de OpsDasai cada 60 s mientras el turno esté activo
+  useEffect(() => {
+    if (!isShiftActive || !activeShiftId) return;
+    const now = Date.now();
+    if (now - lastOpsLocSyncRef.current < 60000) return;
+    lastOpsLocSyncRef.current = now;
+    const dt = getChileDateTime();
+    syncVueltasToOpsDasai(vueltas, {
+      ubicacionUpdate: {
+        lat: currentCoords.lat,
+        lng: currentCoords.lng,
+        velocidad: speedKmh,
+        precision: Math.round(gpsAccuracy),
+        bateria: batteryLevel,
+        fecha: dt.fecha,
+        hora: dt.horaExacta,
+      },
+    });
+  }, [isShiftActive, activeShiftId, currentCoords.lat, currentCoords.lng]);
 
   // Iniciar Turno (Switch Rastreador ON)
   const handleStartShift = async () => {
@@ -902,6 +1090,14 @@ export default function App() {
           driverName,
           patente: finalPatente,
           vehiculoTipo,
+        });
+        await syncVueltasToOpsDasai(vueltas, {
+          shiftIdOverride: existingShift.id,
+          statusOverride: driverStatus || 'En ruta',
+          event: {
+            tipo: 'inicio_turno',
+            detalle: `Turno reanudado • Patente ${finalPatente}`,
+          },
         });
         showToast('Rastreador encendido • Turno reanudado', 'ok');
         return;
@@ -944,9 +1140,27 @@ export default function App() {
         vehiculoTipo,
       });
 
-      await syncVueltasToOpsDasai([], { shiftIdOverride: newShift.id, isStartingShift: true });
+      const dtStart = getChileDateTime();
+      await syncVueltasToOpsDasai([], {
+        shiftIdOverride: newShift.id,
+        isStartingShift: true,
+        statusOverride: 'En ruta',
+        event: {
+          tipo: 'inicio_turno',
+          detalle: `Inició turno a las ${dtStart.horaExacta} • Patente ${finalPatente}`,
+        },
+        ubicacionUpdate: {
+          lat: currentCoords.lat,
+          lng: currentCoords.lng,
+          velocidad: speedKmh,
+          precision: Math.round(gpsAccuracy),
+          bateria: batteryLevel,
+          fecha: dtStart.fecha,
+          hora: dtStart.horaExacta,
+        },
+      });
       setLastSentTimestamp(Date.now());
-      showToast(`Rastreador activado • Patente ${finalPatente}`, 'ok');
+      showToast(`Rastreador activado • Inicio ${dtStart.hora}`, 'ok');
     } catch (err: any) {
       showToast('Error iniciando rastreador: ' + (err?.message || err), 'err');
     }
@@ -963,6 +1177,7 @@ export default function App() {
       return;
     }
 
+    const dtEnd = getChileDateTime();
     try {
       const now = new Date().toISOString();
       if (activeShiftId) {
@@ -972,13 +1187,28 @@ export default function App() {
         await supabase.from('shifts').update({ fin: now }).eq('driver_id', driverId).is('fin', null);
       }
       if (activeShiftId) {
-        await syncVueltasToOpsDasai(vueltas, { isClosingShift: true });
+        await syncVueltasToOpsDasai(vueltas, {
+          isClosingShift: true,
+          event: {
+            tipo: 'fin_turno',
+            detalle: `Finalizó turno a las ${dtEnd.horaExacta} (${vueltas.length} vueltas, ${totalSg} SG)`,
+          },
+          ubicacionUpdate: {
+            lat: currentCoords.lat,
+            lng: currentCoords.lng,
+            velocidad: 0,
+            precision: Math.round(gpsAccuracy),
+            bateria: batteryLevel,
+            fecha: dtEnd.fecha,
+            hora: dtEnd.horaExacta,
+          },
+        });
       }
     } catch (_) {}
 
     await flushOfflineQueue();
     await clearShiftPersistence();
-    showToast('Turno finalizado y rastreador apagado.', 'warn');
+    showToast(`Turno finalizado (${dtEnd.hora}) y guardado en OpsDasai.`, 'warn');
   };
 
   // Cargar vueltas del turno activo
@@ -1040,8 +1270,14 @@ export default function App() {
         setVueltas(nextList);
         setSgInput('');
         setObsInput('');
-        await syncVueltasToOpsDasai(nextList, { latestObs: obsClean });
-        showToast(`Vuelta #${nextVueltaNum} guardada (${sgNum} SG)`, 'ok');
+        await syncVueltasToOpsDasai(nextList, {
+          latestObs: obsClean,
+          event: {
+            tipo: 'vuelta_agregada',
+            detalle: `Vuelta #${nextVueltaNum}: ${sgNum} SG${obsClean ? ` (${obsClean})` : ''}`,
+          },
+        });
+        showToast(`Vuelta #${nextVueltaNum} guardada en GPS (${sgNum} SG)`, 'ok');
       }
     } catch (_) {
       showToast('Error de red al guardar vuelta.', 'err');
@@ -1057,13 +1293,18 @@ export default function App() {
       if (!error) {
         const remaining = vueltas.filter((v) => v.id !== vuelta.id);
         setVueltas(remaining);
-        await syncVueltasToOpsDasai(remaining);
+        await syncVueltasToOpsDasai(remaining, {
+          event: {
+            tipo: 'vuelta_eliminada',
+            detalle: `Eliminó Vuelta #${vuelta.numero_vuelta} (${vuelta.cantidad_sg} SG)`,
+          },
+        });
         showToast(`Vuelta #${vuelta.numero_vuelta} eliminada`, 'warn');
       }
     } catch (_) {}
   };
 
-  // Widget: Enviar señal SOS real a central (tabla alerts)
+  // Widget: Enviar señal SOS real a central (tabla alerts + categoría gps OpsDasai)
   const handleSendSOS = async () => {
     if (!window.confirm('¿Enviar señal de emergencia SOS a la central con tu ubicación actual?')) return;
     try {
@@ -1076,6 +1317,9 @@ export default function App() {
         setCurrentCoords({ lat, lng });
       } catch (_) {}
 
+      const dt = getChileDateTime();
+      const detalleTexto = `Emergencia SOS enviada por ${driverName} (${selectedPatente}) a las ${dt.horaExacta} en ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+
       await supabase.from('alerts').insert({
         shift_id: activeShiftId || null,
         driver_id: driverId || null,
@@ -1083,32 +1327,44 @@ export default function App() {
         detalle: {
           origen: 'sos',
           motivo: `🚨 SEÑAL SOS • ${selectedPatente || 'Sin patente'}`,
-          alerta: `Emergencia SOS enviada por ${driverName} (${selectedPatente}) en ${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+          alerta: detalleTexto,
           lat,
           lng,
           patente: selectedPatente,
           conductor: driverName,
+          fecha: dt.fecha,
+          hora: dt.horaExacta,
         },
         atendida: false,
       });
-      showToast('🚨 Señal SOS enviada a la central', 'err');
+
+      await syncVueltasToOpsDasai(vueltas, {
+        sosEntry: { fecha: dt.fecha, hora: dt.horaExacta, lat, lng, detalle: detalleTexto },
+        event: { tipo: 'sos', detalle: `🚨 Señal SOS (${dt.horaExacta})`, lat, lng },
+      });
+
+      showToast('🚨 Señal SOS enviada y registrada en GPS', 'err');
     } catch (_) {
       showToast('No se pudo enviar SOS. Revisa tu conexión.', 'err');
     }
   };
 
-  // Widget: Cambiar Estado del Conductor
+  // Widget: Cambiar Estado del Conductor (guardado con fecha y hora en categoría gps)
   const handleChangeEstado = async (nuevoEstado: string) => {
     setDriverStatus(nuevoEstado);
     localStorage.setItem('gps_driver_status', nuevoEstado);
     setShowEstadoSheet(false);
-    if (isShiftActive && activeShiftId) {
-      await syncVueltasToOpsDasai(vueltas, { statusOverride: nuevoEstado });
-    }
+    await syncVueltasToOpsDasai(vueltas, {
+      statusOverride: nuevoEstado,
+      event: {
+        tipo: 'estado',
+        detalle: `Cambió estado a: ${nuevoEstado}`,
+      },
+    });
     showToast(`Estado actualizado: ${nuevoEstado}`, 'ok');
   };
 
-  // Widget: Enviar Ubicación Inmediata
+  // Widget: Enviar Ubicación Inmediata (tabla locations + categoría gps OpsDasai)
   const handleSendLocationNow = async () => {
     if (!isShiftActive || !activeShiftId) {
       showToast('Enciende primero el Rastreador abajo.', 'warn');
@@ -1120,6 +1376,7 @@ export default function App() {
       const lng = pos.coords.longitude;
       const acc = pos.coords.accuracy || 6;
       const spd = pos.coords.speed && pos.coords.speed > 0.3 ? pos.coords.speed * 3.6 : 0;
+      const dt = getChileDateTime();
       setCurrentCoords({ lat, lng });
       setGpsAccuracy(acc);
       setSpeedKmh(Math.round(spd));
@@ -1135,19 +1392,39 @@ export default function App() {
         is_charging: false,
         recorded_at: new Date().toISOString(),
       });
-      showToast('📍 Ubicación enviada a la central', 'ok');
+
+      await syncVueltasToOpsDasai(vueltas, {
+        ubicacionUpdate: {
+          lat,
+          lng,
+          velocidad: Math.round(spd),
+          precision: Math.round(acc),
+          bateria: batteryLevel,
+          fecha: dt.fecha,
+          hora: dt.horaExacta,
+        },
+        event: {
+          tipo: 'ubicacion',
+          detalle: `📍 Reporte manual (${Math.round(spd)} km/h • ±${Math.round(acc)} m)`,
+          lat,
+          lng,
+        },
+      });
+
+      showToast('📍 Ubicación enviada y guardada en GPS', 'ok');
     } catch (_) {
       showToast('No se pudo obtener señal GPS en este momento.', 'err');
     }
   };
 
-  // Widget: Enviar Chat / Nota a Central
+  // Widget: Enviar Chat / Nota a Central (tabla alerts + categoría gps OpsDasai)
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
     const msg = chatText.trim();
     if (!msg) return;
     setSendingChat(true);
     try {
+      const dt = getChileDateTime();
       await supabase.from('alerts').insert({
         shift_id: activeShiftId || null,
         driver_id: driverId || null,
@@ -1158,13 +1435,31 @@ export default function App() {
           alerta: msg,
           lat: currentCoords.lat,
           lng: currentCoords.lng,
+          fecha: dt.fecha,
+          hora: dt.horaExacta,
         },
         atendida: false,
       });
-      const hora = new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
-      setSentMessages((prev) => [{ text: msg, time: hora }, ...prev]);
+
+      await syncVueltasToOpsDasai(vueltas, {
+        chatEntry: {
+          fecha: dt.fecha,
+          hora: dt.horaExacta,
+          texto: msg,
+          lat: currentCoords.lat,
+          lng: currentCoords.lng,
+        },
+        event: {
+          tipo: 'chat',
+          detalle: `💬 ${msg}`,
+          lat: currentCoords.lat,
+          lng: currentCoords.lng,
+        },
+      });
+
+      setSentMessages((prev) => [{ text: msg, time: dt.hora }, ...prev]);
       setChatText('');
-      showToast('Mensaje enviado a la central', 'ok');
+      showToast('Mensaje enviado y guardado en GPS', 'ok');
     } catch (_) {
       showToast('Error al enviar mensaje.', 'err');
     } finally {
@@ -1172,11 +1467,15 @@ export default function App() {
     }
   };
 
-  // Widget: Enviar Foto / Evidencia
+  // Widget: Enviar Foto / Evidencia (tabla alerts + imagen comprimida en categoría gps OpsDasai)
   const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      const dt = getChileDateTime();
+      const tamanoKb = Math.max(1, Math.round(file.size / 1024));
+      const previewBase64 = await compressImageToBase64(file);
+
       await supabase.from('alerts').insert({
         shift_id: activeShiftId || null,
         driver_id: driverId || null,
@@ -1184,13 +1483,34 @@ export default function App() {
         detalle: {
           origen: 'foto_conductor',
           motivo: `📷 Foto registrada por ${driverName} (${selectedPatente})`,
-          alerta: `Evidencia adjunta: ${file.name} (${Math.round(file.size / 1024)} KB) en ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)}`,
+          alerta: `Evidencia adjunta: ${file.name} (${tamanoKb} KB) a las ${dt.horaExacta} en ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)}`,
           lat: currentCoords.lat,
           lng: currentCoords.lng,
+          fecha: dt.fecha,
+          hora: dt.horaExacta,
         },
         atendida: false,
       });
-      showToast(`📷 Foto "${file.name}" reportada a central`, 'ok');
+
+      await syncVueltasToOpsDasai(vueltas, {
+        fotoEntry: {
+          fecha: dt.fecha,
+          hora: dt.horaExacta,
+          nombre: file.name,
+          tamanoKb,
+          lat: currentCoords.lat,
+          lng: currentCoords.lng,
+          previewBase64,
+        },
+        event: {
+          tipo: 'foto',
+          detalle: `📷 Foto adjunta: ${file.name} (${tamanoKb} KB)`,
+          lat: currentCoords.lat,
+          lng: currentCoords.lng,
+        },
+      });
+
+      showToast(`📷 Foto "${file.name}" guardada en GPS`, 'ok');
     } catch (_) {
       showToast('No se pudo reportar la foto.', 'err');
     } finally {
