@@ -604,7 +604,7 @@ export default function App() {
 
   // Enviar a Supabase o guardar en cola local
   const transmitOrEnqueue = async (point: TelemetryPoint) => {
-    if (point.accuracy > 500.0) return false;
+    if (point.accuracy > 2000.0) return false;
 
     try {
       const net = await Network.getStatus();
@@ -623,6 +623,50 @@ export default function App() {
     localStorage.setItem('offline_gps_queue', JSON.stringify(queue));
     setPendingQueueCount(queue.length);
     return false;
+  };
+
+  // Obtener fix GPS real inmediato (alta precisión con respaldo rápido de red/Wi-Fi en interiores)
+  const captureAndSendInstantFix = async (targetShiftId: string) => {
+    let pos: any = null;
+    try {
+      pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 });
+    } catch (_) {
+      try {
+        pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: false, timeout: 6000, maximumAge: 15000 });
+      } catch (_) {}
+    }
+    if (!pos?.coords) return null;
+
+    const lat = pos.coords.latitude;
+    const lng = pos.coords.longitude;
+    const acc = pos.coords.accuracy || 15;
+    const rawSpd = pos.coords.speed;
+    const spd = rawSpd !== null && rawSpd !== undefined && rawSpd >= 0 ? (rawSpd * 3.6 < 2 ? 0 : rawSpd * 3.6) : 0;
+
+    setCurrentCoords({ lat, lng });
+    setGpsAccuracy(acc);
+    setSpeedKmh(Math.round(spd));
+
+    let bat = batteryLevel;
+    try {
+      const info = await Device.getBatteryInfo();
+      if (info.batteryLevel) bat = Math.round(info.batteryLevel * 100);
+      setBatteryLevel(bat);
+    } catch (_) {}
+
+    await transmitOrEnqueue({
+      shift_id: targetShiftId,
+      lat,
+      lng,
+      speed: Number(spd.toFixed(1)),
+      heading: Math.round(pos.coords.heading || 0),
+      accuracy: Number(acc.toFixed(1)),
+      battery: bat,
+      is_charging: false,
+      recorded_at: new Date().toISOString(),
+    });
+
+    return { lat, lng, acc, spd, bat };
   };
 
   const flushOfflineQueue = async () => {
@@ -646,35 +690,65 @@ export default function App() {
     }
 
     if (HAS_NATIVE_BG_SERVICE) {
+      let lastNativeSentWallMs = 0;
+      let lastJsFallbackSentMs = 0;
+
       const pollNativeMetrics = async () => {
         try {
           const st = await GpsBackground.getState();
-          setSpeedKmh(Math.round(st.lastSpeed || 0));
-          setGpsAccuracy(st.lastAccuracy || 6);
-          if (st.lastBattery) setBatteryLevel(st.lastBattery);
           if (st.lastSentTime && st.lastSentTime !== 'Nunca') {
             setLastTransmittedTime(st.lastSentTime);
             if (lastNativeTimeStrRef.current !== st.lastSentTime) {
               lastNativeTimeStrRef.current = st.lastSentTime;
+              lastNativeSentWallMs = Date.now();
               setLastSentTimestamp(Date.now());
+              setSpeedKmh(Math.round(st.lastSpeed || 0));
+              setGpsAccuracy(st.lastAccuracy || 6);
             }
           }
+          if (st.lastBattery) setBatteryLevel(st.lastBattery);
           setPendingQueueCount(st.pendingCount || 0);
         } catch (_) {}
       };
 
-      // Actualizar pin del mapa en vivo mientras la vista Mapa está abierta
+      // Fix inmediato al activar/reanudar turno (evita quedar en coordenada por defecto de Santiago)
+      captureAndSendInstantFix(activeShiftId).then((fix) => {
+        if (fix) lastJsFallbackSentMs = Date.now();
+      });
+
+      // Actualizar pin del mapa en vivo + respaldo automático a Supabase si el servicio nativo aún no fijó satélite (ej. interiores)
       let mapWatchId: string | null = null;
       let cancelled = false;
       Geolocation.watchPosition(
         { enableHighAccuracy: true, timeout: 15000, maximumAge: 2000 },
         (pos, err) => {
           if (!cancelled && !err && pos) {
-            setCurrentCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-            if (pos.coords.accuracy) setGpsAccuracy(pos.coords.accuracy);
-            if (pos.coords.speed !== null && pos.coords.speed !== undefined && pos.coords.speed >= 0) {
-              const kmh = pos.coords.speed * 3.6;
-              setSpeedKmh(kmh < 2 ? 0 : Math.round(kmh));
+            const lat = pos.coords.latitude;
+            const lng = pos.coords.longitude;
+            const acc = pos.coords.accuracy || 15;
+            const rawSpd = pos.coords.speed;
+            const kmh = rawSpd !== null && rawSpd !== undefined && rawSpd >= 0 ? (rawSpd * 3.6 < 2 ? 0 : rawSpd * 3.6) : 0;
+
+            setCurrentCoords({ lat, lng });
+            setGpsAccuracy(acc);
+            setSpeedKmh(Math.round(kmh));
+
+            const now = Date.now();
+            const nativeIsStale = now - lastNativeSentWallMs > 12000;
+            const canSendFallback = now - lastJsFallbackSentMs >= 7000;
+            if (nativeIsStale && canSendFallback) {
+              lastJsFallbackSentMs = now;
+              transmitOrEnqueue({
+                shift_id: activeShiftId,
+                lat,
+                lng,
+                speed: Number(kmh.toFixed(1)),
+                heading: Math.round(pos.coords.heading || 0),
+                accuracy: Number(acc.toFixed(1)),
+                battery: batteryLevel,
+                is_charging: false,
+                recorded_at: new Date().toISOString(),
+              });
             }
           }
         }
@@ -1154,13 +1228,28 @@ export default function App() {
           patente: finalPatente,
           vehiculoTipo,
         });
+        const instantFix = await captureAndSendInstantFix(existingShift.id);
+        const dtRes = getChileDateTime();
         await syncVueltasToOpsDasai(vueltas, {
           shiftIdOverride: existingShift.id,
           statusOverride: driverStatus || 'En ruta',
           event: {
             tipo: 'inicio_turno',
             detalle: `Turno reanudado • Patente ${finalPatente}`,
+            lat: instantFix?.lat ?? currentCoords.lat,
+            lng: instantFix?.lng ?? currentCoords.lng,
           },
+          ubicacionUpdate: instantFix
+            ? {
+                lat: instantFix.lat,
+                lng: instantFix.lng,
+                velocidad: Math.round(instantFix.spd),
+                precision: Math.round(instantFix.acc),
+                bateria: instantFix.bat,
+                fecha: dtRes.fecha,
+                hora: dtRes.horaExacta,
+              }
+            : undefined,
         });
         showToast('Rastreador encendido • Turno reanudado', 'ok');
         return;
@@ -1203,6 +1292,7 @@ export default function App() {
         vehiculoTipo,
       });
 
+      const instantFix = await captureAndSendInstantFix(newShift.id);
       const dtStart = getChileDateTime();
       await syncVueltasToOpsDasai([], {
         shiftIdOverride: newShift.id,
@@ -1211,13 +1301,15 @@ export default function App() {
         event: {
           tipo: 'inicio_turno',
           detalle: `Inició turno a las ${dtStart.horaExacta} • Patente ${finalPatente}`,
+          lat: instantFix?.lat ?? currentCoords.lat,
+          lng: instantFix?.lng ?? currentCoords.lng,
         },
         ubicacionUpdate: {
-          lat: currentCoords.lat,
-          lng: currentCoords.lng,
-          velocidad: speedKmh,
-          precision: Math.round(gpsAccuracy),
-          bateria: batteryLevel,
+          lat: instantFix?.lat ?? currentCoords.lat,
+          lng: instantFix?.lng ?? currentCoords.lng,
+          velocidad: Math.round(instantFix?.spd ?? speedKmh),
+          precision: Math.round(instantFix?.acc ?? gpsAccuracy),
+          bateria: instantFix?.bat ?? batteryLevel,
           fecha: dtStart.fecha,
           hora: dtStart.horaExacta,
         },
