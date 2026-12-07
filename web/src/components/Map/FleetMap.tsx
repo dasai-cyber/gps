@@ -39,6 +39,7 @@ export default function FleetMap({
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markersRef = useRef<Record<string, L.Marker>>({});
   const historyLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const autoCenteredOnceRef = useRef<boolean>(false);
 
   // Inicializar mapa Leaflet
   useEffect(() => {
@@ -82,9 +83,13 @@ export default function FleetMap({
     const map = mapInstanceRef.current;
     if (!map) return;
 
-    // Mostrar vehículos con turno activo o el conductor seleccionado
+    // Mostrar vehículos con turno activo o el conductor seleccionado (solo si tienen coordenadas GPS reales)
     const vehiclesToDisplay = vehicles.filter(
-      (v) => v.shift_activo || v.estado_operativo !== 'fuera_de_turno' || v.driver_id === selectedVehicleId
+      (v) =>
+        v.tiene_gps_real !== false &&
+        Number.isFinite(v.lat) &&
+        Number.isFinite(v.lng) &&
+        (v.shift_activo || v.estado_operativo !== 'fuera_de_turno' || v.driver_id === selectedVehicleId)
     );
 
     vehiclesToDisplay.forEach((vehicle) => {
@@ -186,6 +191,19 @@ export default function FleetMap({
         delete markersRef.current[driverId];
       }
     });
+    // Centrar automáticamente al primer vehículo activo con GPS real al abrir el mapa
+    if (!autoCenteredOnceRef.current && !selectedVehicleId) {
+      const firstActiveReal = vehiclesToDisplay.find((v) => v.shift_activo && v.tiene_gps_real !== false);
+      if (firstActiveReal) {
+        autoCenteredOnceRef.current = true;
+        try {
+          const sz = map.getSize();
+          if (sz.x > 0 && sz.y > 0) {
+            map.setView([firstActiveReal.lat, firstActiveReal.lng], 15, { animate: true });
+          }
+        } catch (_) {}
+      }
+    }
   }, [vehicles, selectedVehicleId, onSelectVehicle]);
 
   // Centrar cuando cambia la selección (seguro ante cambios de tamaño móvil)
@@ -194,7 +212,14 @@ export default function FleetMap({
     if (!map || !selectedVehicleId) return;
 
     const targetVehicle = vehicles.find((v) => v.driver_id === selectedVehicleId);
-    if (!targetVehicle || !Number.isFinite(targetVehicle.lat) || !Number.isFinite(targetVehicle.lng)) return;
+    if (
+      !targetVehicle ||
+      targetVehicle.tiene_gps_real === false ||
+      !Number.isFinite(targetVehicle.lat) ||
+      !Number.isFinite(targetVehicle.lng)
+    ) {
+      return;
+    }
 
     const frameId = requestAnimationFrame(() => {
       try {

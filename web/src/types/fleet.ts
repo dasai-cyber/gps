@@ -96,6 +96,7 @@ export interface FleetLiveVehicle {
   estado_operativo: OperationalState;
   vueltas_hoy?: number;
   sg_hoy?: number;
+  tiene_gps_real?: boolean;
 }
 
 export interface ShiftVueltaItem {

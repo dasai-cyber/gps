@@ -84,18 +84,61 @@ export default function DashboardPage() {
         } catch (_) {}
 
         if (!error && data && data.length > 0) {
-          const enriched = data.map((v) => {
+          // Consultar la última ubicación real en `locations` para todos los turnos activos
+          const activeShiftIds = data
+            .filter((v: any) => v.shift_activo && v.shift_id)
+            .map((v: any) => v.shift_id as string);
+
+          const latestLocByShift = new Map<string, any>();
+          if (activeShiftIds.length > 0) {
+            try {
+              const { data: recentLocs } = await supabase!
+                .from('locations')
+                .select('shift_id, lat, lng, speed, heading, accuracy, battery, recorded_at')
+                .in('shift_id', activeShiftIds)
+                .order('recorded_at', { ascending: false })
+                .limit(200);
+              if (recentLocs) {
+                recentLocs.forEach((loc: any) => {
+                  if (!latestLocByShift.has(loc.shift_id)) {
+                    latestLocByShift.set(loc.shift_id, loc);
+                  }
+                });
+              }
+            } catch (_) {}
+          }
+
+          const isDefaultSantiago = (lat?: number | null, lng?: number | null) =>
+            !Number.isFinite(lat) ||
+            !Number.isFinite(lng) ||
+            (Math.abs(Number(lat) - -33.4489) < 0.00025 && Math.abs(Number(lng) - -70.6693) < 0.00025);
+
+          const enriched = data.map((v: any) => {
             const cleanRut = (v.conductor_rut || '').replace(/[^0-9kK]/g, '').toUpperCase();
             const techInfo = plateByRut.get(cleanRut);
             const vStats = vueltasByDriver.get(v.driver_id);
+            const realLoc = v.shift_id ? latestLocByShift.get(v.shift_id) : null;
+
+            const finalLat = realLoc ? realLoc.lat : v.lat;
+            const finalLng = realLoc ? realLoc.lng : v.lng;
+            const tieneGpsReal = Boolean(realLoc) || !isDefaultSantiago(finalLat, finalLng);
+
             return {
               ...v,
+              lat: finalLat,
+              lng: finalLng,
+              speed: realLoc ? Number(realLoc.speed || 0) : Number(v.speed || 0),
+              heading: realLoc ? Number(realLoc.heading || 0) : Number(v.heading || 0),
+              accuracy: realLoc ? Number(realLoc.accuracy || 10) : Number(v.accuracy || 10),
+              battery: realLoc ? Number(realLoc.battery ?? 100) : Number(v.battery ?? 100),
+              ultima_ubicacion: realLoc ? realLoc.recorded_at : v.ultima_ubicacion,
               vehiculo_patente: v.vehiculo_patente || techInfo?.patente || 'SIN ASIGNAR',
               vehiculo_tipo: v.vehiculo_tipo || techInfo?.tipo || 'Vehículo de Flota',
               // Mientras el chofer tenga turno activo, siempre permanece En Ruta hasta Terminar Turno
               estado_operativo: v.shift_activo ? 'en_movimiento' : 'fuera_de_turno',
               vueltas_hoy: vStats?.vueltas || 0,
               sg_hoy: vStats?.sg || 0,
+              tiene_gps_real: tieneGpsReal,
             };
           });
           setVehicles(enriched as FleetLiveVehicle[]);
@@ -144,6 +187,7 @@ export default function DashboardPage() {
                   ultima_ubicacion: newLoc.recorded_at,
                   shift_activo: true,
                   estado_operativo: 'en_movimiento',
+                  tiene_gps_real: true,
                 };
               }
               return v;

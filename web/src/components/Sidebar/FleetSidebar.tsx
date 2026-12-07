@@ -93,23 +93,23 @@ export default function FleetSidebar({
       <div className="p-4 border-b border-slate-800">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center space-x-2">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-md">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] flex items-center justify-center text-white shadow-md shadow-[#5B14E5]/30">
               <Radio className="w-5 h-5 animate-pulse" />
             </div>
             <div>
-              <h1 className="font-bold text-base leading-tight tracking-tight text-white">Rastreo Flota GPS</h1>
-              <p className="text-[11px] text-slate-400">Panel Central de Monitoreo</p>
+              <h1 className="font-bold text-base leading-tight tracking-tight text-white">GPS Dasai</h1>
+              <p className="text-[11px] text-purple-200/75">Panel Central de Monitoreo</p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => onOpenVueltas(null)}
-              title="Ver reporte diario de vueltas y SG"
-              className="px-2.5 py-1 text-xs rounded-full font-semibold transition-all flex items-center gap-1 border bg-indigo-600/20 text-indigo-300 border-indigo-500/50 hover:bg-indigo-600/35"
+              title="Ver registros GPS, vueltas y SG"
+              className="px-2.5 py-1 text-xs rounded-full font-semibold transition-all flex items-center gap-1 border bg-gradient-to-r from-[#5B14E5]/30 to-[#FF4FA3]/30 text-pink-200 border-[#FF4FA3]/50 hover:opacity-90"
             >
               <RotateCw className="w-3.5 h-3.5" />
-              <span>Vueltas</span>
+              <span>GPS / Vueltas</span>
             </button>
 
             <button
@@ -149,12 +149,12 @@ export default function FleetSidebar({
                 onClick={() => setActiveFilter(filterKey)}
                 className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap font-medium transition-all flex items-center gap-1 ${
                   isActive
-                    ? 'bg-blue-600 text-white shadow'
+                    ? 'bg-gradient-to-r from-[#5B14E5] to-[#FF4FA3] text-white shadow'
                     : 'bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
                 }`}
               >
                 <span>{FILTER_LABELS[filterKey]}</span>
-                <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${isActive ? 'bg-blue-800 text-white' : 'bg-slate-900 text-slate-400'}`}>
+                <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${isActive ? 'bg-black/25 text-white' : 'bg-slate-900 text-slate-400'}`}>
                   {counts[filterKey]}
                 </span>
               </button>
@@ -179,7 +179,7 @@ export default function FleetSidebar({
                 onClick={() => onSelectVehicle(vehicle.driver_id)}
                 className={`p-3 rounded-xl cursor-pointer transition-all ${
                   isSelected
-                    ? 'bg-blue-900/30 border border-blue-500/50 shadow-lg'
+                    ? 'bg-[#5B14E5]/20 border border-[#FF4FA3]/55 shadow-lg'
                     : 'bg-slate-800/40 border border-transparent hover:bg-slate-800/80'
                 }`}
               >
@@ -196,20 +196,29 @@ export default function FleetSidebar({
 
                   {/* Badge de Estado Operativo */}
                   <div className="flex items-center space-x-1.5">
-                    <span
-                      className={`w-2.5 h-2.5 rounded-full ${
-                        vehicle.estado_operativo === 'en_movimiento'
-                          ? 'bg-emerald-400 animate-pulse'
-                          : vehicle.estado_operativo === 'detenido'
-                          ? 'bg-amber-400'
-                          : vehicle.estado_operativo === 'sin_senal'
-                          ? 'bg-red-400'
-                          : 'bg-slate-500'
-                      }`}
-                    />
-                    <span className="text-[11px] font-semibold text-slate-300 capitalize">
-                      {FILTER_LABELS[vehicle.estado_operativo]}
-                    </span>
+                    {vehicle.shift_activo && vehicle.tiene_gps_real === false ? (
+                      <>
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
+                        <span className="text-[11px] font-semibold text-amber-300">Esperando GPS</span>
+                      </>
+                    ) : (
+                      <>
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full ${
+                            vehicle.estado_operativo === 'en_movimiento'
+                              ? 'bg-emerald-400 animate-pulse'
+                              : vehicle.estado_operativo === 'detenido'
+                              ? 'bg-amber-400'
+                              : vehicle.estado_operativo === 'sin_senal'
+                              ? 'bg-red-400'
+                              : 'bg-slate-500'
+                          }`}
+                        />
+                        <span className="text-[11px] font-semibold text-slate-300 capitalize">
+                          {FILTER_LABELS[vehicle.estado_operativo]}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
 
