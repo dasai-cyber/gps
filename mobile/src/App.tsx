@@ -1749,25 +1749,49 @@ export default function App() {
     setSendingChat(true);
     try {
       const dt = getChileDateTime();
-      const { data: inserted } = await supabase
+      const baseDetalle = {
+        origen: 'chat_conductor',
+        motivo: `💬 Mensaje de ${driverName} (${selectedPatente})`,
+        alerta: msg,
+        lat: currentCoords.lat,
+        lng: currentCoords.lng,
+        fecha: dt.fecha,
+        hora: dt.horaExacta,
+      };
+
+      let { data: inserted, error: insertErr } = await supabase
         .from('alerts')
         .insert({
           shift_id: activeShiftId || null,
           driver_id: driverId || null,
           tipo: 'sin_senal',
-          detalle: {
-            origen: 'chat_conductor',
-            motivo: `💬 Mensaje de ${driverName} (${selectedPatente})`,
-            alerta: msg,
-            lat: currentCoords.lat,
-            lng: currentCoords.lng,
-            fecha: dt.fecha,
-            hora: dt.horaExacta,
-          },
+          detalle: baseDetalle,
           atendida: false,
         })
         .select('id')
         .single();
+
+      // Si falló por shift_id vencido o FK, reintentar inmediatamente con shift_id = null
+      if (insertErr) {
+        const retry = await supabase
+          .from('alerts')
+          .insert({
+            shift_id: null,
+            driver_id: driverId || null,
+            tipo: 'sin_senal',
+            detalle: baseDetalle,
+            atendida: false,
+          })
+          .select('id')
+          .single();
+        inserted = retry.data;
+        insertErr = retry.error;
+      }
+
+      if (insertErr) {
+        showToast('No se pudo entregar el mensaje a central: ' + insertErr.message, 'err');
+        return;
+      }
 
       await syncVueltasToOpsDasai(vueltas, {
         chatEntry: {
@@ -1785,14 +1809,15 @@ export default function App() {
         },
       });
 
-      setChatMessages((prev) => [
-        ...prev,
-        { id: String(inserted?.id || Date.now()), sender: 'driver', text: msg, time: dt.hora },
-      ]);
+      setChatMessages((prev) => {
+        const nextId = String(inserted?.id || Date.now());
+        if (prev.some((m) => m.id === nextId)) return prev;
+        return [...prev, { id: nextId, sender: 'driver', text: msg, time: dt.hora }];
+      });
       setChatText('');
       showToast('Mensaje enviado a central', 'ok');
     } catch (_) {
-      showToast('Error al enviar mensaje.', 'err');
+      showToast('Error al enviar mensaje. Revisa tu conexión.', 'err');
     } finally {
       setSendingChat(false);
     }

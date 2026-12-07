@@ -166,8 +166,8 @@ export default function DashboardPage() {
         const { data: alertsData } = await supabase!
           .from('alerts')
           .select('*')
-          .eq('atendida', false)
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(30);
 
         if (alertsData) {
           setAlerts(alertsData as AlertItem[]);
