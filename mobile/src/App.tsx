@@ -311,29 +311,59 @@ export default function App() {
   const chatSheetOpenRef = useRef<boolean>(false);
   const chatScrollEndRef = useRef<HTMLDivElement | null>(null);
   const refreshChatRef = useRef<(() => Promise<void>) | null>(null);
+  const audioCtxRef = useRef<any>(null);
+
+  // Desbloquear AudioContext en el primer toque del conductor (requerido por Android WebView)
+  useEffect(() => {
+    const unlockAudio = () => {
+      try {
+        const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!audioCtxRef.current) {
+          audioCtxRef.current = new AudioCtx();
+        }
+        if (audioCtxRef.current.state === 'suspended') {
+          audioCtxRef.current.resume().catch(() => {});
+        }
+      } catch (_) {}
+    };
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('touchstart', unlockAudio, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('touchstart', unlockAudio);
+    };
+  }, []);
 
   const playChimeAndVibrate = () => {
     try {
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-        navigator.vibrate([220, 100, 220]);
+        navigator.vibrate([280, 110, 280, 110, 220]);
       }
     } catch (_) {}
     try {
       const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(880, ctx.currentTime);
-        osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.12);
-        gain.gain.setValueAtTime(0.12, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.35);
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
       }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(784, now);
+      osc.frequency.setValueAtTime(1046.5, now + 0.11);
+      osc.frequency.setValueAtTime(1318.5, now + 0.22);
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.48);
     } catch (_) {}
   };
 
@@ -1680,7 +1710,14 @@ export default function App() {
 
         setChatMessages(mapped);
 
+        const centralMsgs = mapped.filter((m) => m.sender === 'central');
+        const latestCentral = centralMsgs.length > 0 ? centralMsgs[centralMsgs.length - 1] : null;
+
         if (chatSheetOpenRef.current) {
+          if (latestCentral && !alertedCentralIdsRef.current.has(latestCentral.id)) {
+            alertedCentralIdsRef.current.add(latestCentral.id);
+            playChimeAndVibrate();
+          }
           markCentralMessagesRead(mapped, driverId);
         } else {
           let readSet = new Set<string>();
@@ -1689,7 +1726,7 @@ export default function App() {
             readSet = new Set(saved);
           } catch (_) {}
 
-          const unreadCentral = mapped.filter((m) => m.sender === 'central' && !readSet.has(m.id));
+          const unreadCentral = centralMsgs.filter((m) => !readSet.has(m.id));
           setUnreadChatCount(unreadCentral.length);
 
           if (unreadCentral.length > 0) {
@@ -1709,7 +1746,7 @@ export default function App() {
 
     refreshChatRef.current = loadChatHistory;
     loadChatHistory();
-    const poll = setInterval(loadChatHistory, 4000);
+    const poll = setInterval(loadChatHistory, 3000);
 
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
@@ -2055,30 +2092,47 @@ export default function App() {
         </div>
       </header>
 
-      {/* Banner persistente de mensaje nuevo desde Central (visible hasta abrir Chat) */}
+      {/* Notificación emergente tipo Push arriba de la pantalla cuando responde Central */}
       {latestUnreadCentral && !showChatSheet && (
-        <button
-          type="button"
-          onClick={() => setShowChatSheet(true)}
-          className="shrink-0 w-full bg-[#2B1055] text-white px-4 py-2.5 flex items-center justify-between gap-2.5 shadow-lg border-b border-[#FF4FA3]/40 text-left active:opacity-90 z-20"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#E62E8A] to-[#FF4FA3] flex items-center justify-center shrink-0 animate-pulse">
-              <MessageSquare className="w-3.5 h-3.5 text-white" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-[11px] font-black text-[#FF85C0] leading-tight">
-                Nuevo mensaje de Central • {latestUnreadCentral.time}
+        <div className="fixed top-3 left-3 right-3 z-[950] flex justify-center">
+          <div className="w-full max-w-md bg-white rounded-2xl p-3.5 shadow-[0_12px_36px_rgba(91,20,229,0.35)] border-2 border-[#FF4FA3] flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setShowChatSheet(true)}
+              className="flex items-center gap-3 min-w-0 flex-1 text-left"
+            >
+              <span className="w-10 h-10 rounded-full bg-gradient-to-br from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] flex items-center justify-center shrink-0 shadow-md animate-bounce">
+                <MessageSquare className="w-5 h-5 text-white" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[11px] font-black text-[#C81D77] uppercase tracking-wide leading-tight">
+                  Central respondió • {latestUnreadCentral.time}
+                </div>
+                <div className="text-sm font-bold text-[#2B1055] truncate mt-0.5">
+                  {latestUnreadCentral.text}
+                </div>
               </div>
-              <div className="text-xs font-semibold text-white truncate">
-                {latestUnreadCentral.text}
-              </div>
+            </button>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowChatSheet(true)}
+                className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#5B14E5] to-[#FF4FA3] text-white text-xs font-bold shadow"
+              >
+                Ver
+              </button>
+              <button
+                type="button"
+                onClick={() => markCentralMessagesRead(chatMessages, driverId)}
+                className="p-1.5 rounded-full bg-[#F7F3FC] text-[#6B548A]"
+                title="Cerrar aviso"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           </div>
-          <span className="shrink-0 text-[11px] font-bold bg-white/15 px-2.5 py-1 rounded-full">
-            Ver
-          </span>
-        </button>
+        </div>
       )}
 
       {/* Contenido Principal: Widgets o Mapa en Vivo */}
