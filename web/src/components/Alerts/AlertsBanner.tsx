@@ -23,6 +23,7 @@ interface AlertsBannerProps {
   alerts: AlertItem[];
   onAcknowledgeAlert: (alertId: string) => void;
   onReplyToAlert: (alert: AlertItem, replyText: string) => Promise<boolean>;
+  onOpenChat: (driverId?: string | null) => void;
 }
 
 function playWebAlertChime(isSos: boolean) {
@@ -48,6 +49,7 @@ export default function AlertsBanner({
   alerts,
   onAcknowledgeAlert,
   onReplyToAlert,
+  onOpenChat,
 }: AlertsBannerProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<'pendientes' | 'historial'>('pendientes');
@@ -143,23 +145,35 @@ export default function AlertsBanner({
     <div className="absolute top-14 right-3 md:top-3 md:right-3 z-[1000] max-w-[92vw] sm:max-w-md">
       {/* Estado compacto cuando no hay pendientes y el panel está cerrado */}
       {!isExpanded && activeAlerts.length === 0 ? (
-        <button
-          type="button"
-          onClick={() => {
-            setIsExpanded(true);
-            setActiveTab(activeAlerts.length > 0 ? 'pendientes' : 'historial');
-          }}
-          className="flex items-center gap-2 bg-slate-900/90 hover:bg-slate-800 backdrop-blur-md border border-slate-700/80 text-slate-100 text-xs font-semibold px-3.5 py-2 rounded-xl shadow-xl transition-colors"
-          title="Ver notificaciones y mensajes de conductores"
-        >
-          <Bell className="w-4 h-4 text-[#FF4FA3]" />
-          <span>Notificaciones</span>
-          {historyAlerts.length > 0 && (
-            <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded-full">
-              {historyAlerts.length}
-            </span>
-          )}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onOpenChat(null)}
+            className="flex items-center gap-1.5 bg-gradient-to-r from-[#5B14E5] to-[#FF4FA3] hover:opacity-95 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-xl transition-opacity"
+            title="Abrir historial de chats con conductores"
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>Chats</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsExpanded(true);
+              setActiveTab(activeAlerts.length > 0 ? 'pendientes' : 'historial');
+            }}
+            className="flex items-center gap-2 bg-slate-900/90 hover:bg-slate-800 backdrop-blur-md border border-slate-700/80 text-slate-100 text-xs font-semibold px-3.5 py-2 rounded-xl shadow-xl transition-colors"
+            title="Ver notificaciones y mensajes de conductores"
+          >
+            <Bell className="w-4 h-4 text-[#FF4FA3]" />
+            <span>Notificaciones</span>
+            {historyAlerts.length > 0 && (
+              <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded-full">
+                {historyAlerts.length}
+              </span>
+            )}
+          </button>
+        </div>
       ) : (
         <div
           className={`w-[340px] sm:w-[390px] max-w-[92vw] bg-slate-900/95 backdrop-blur-md border rounded-xl shadow-2xl overflow-hidden text-slate-100 ${
@@ -355,23 +369,35 @@ export default function AlertsBanner({
 
                           <div className="flex flex-col gap-1.5 shrink-0">
                             {canReply && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (isReplying) {
-                                    setReplyingAlertId(null);
-                                    setReplyText('');
-                                  } else {
-                                    setReplyingAlertId(alert.id);
-                                    setReplyText('');
-                                  }
-                                }}
-                                className="px-2.5 py-1.5 bg-gradient-to-r from-[#5B14E5] to-[#FF4FA3] hover:opacity-95 text-white rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 shadow"
-                                title="Responder al chofer"
-                              >
-                                <Reply className="w-3.5 h-3.5" />
-                                <span>Responder</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isReplying) {
+                                      setReplyingAlertId(null);
+                                      setReplyText('');
+                                    } else {
+                                      setReplyingAlertId(alert.id);
+                                      setReplyText('');
+                                    }
+                                  }}
+                                  className="px-2.5 py-1.5 bg-gradient-to-r from-[#5B14E5] to-[#FF4FA3] hover:opacity-95 text-white rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 shadow"
+                                  title="Responder rápido aquí mismo"
+                                >
+                                  <Reply className="w-3.5 h-3.5" />
+                                  <span>Responder</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenChat(alert.driver_id || null)}
+                                  className="px-2.5 py-1 bg-[#5B14E5]/25 hover:bg-[#A824C9]/40 text-purple-200 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 border border-[#A824C9]/50 transition-colors"
+                                  title="Abrir historial completo de chat con este chofer"
+                                >
+                                  <MessageSquare className="w-3 h-3" />
+                                  <span>Chat</span>
+                                </button>
+                              </>
                             )}
 
                             {!alert.atendida && (

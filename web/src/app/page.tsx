@@ -8,6 +8,7 @@ import RouteHistoryModal from '@/components/History/RouteHistoryModal';
 import DeviceStatusDrawer from '@/components/DeviceStatus/DeviceStatusDrawer';
 import VueltasReportModal from '@/components/Vueltas/VueltasReportModal';
 import AlertsBanner from '@/components/Alerts/AlertsBanner';
+import DriverChatDrawer from '@/components/Chat/DriverChatDrawer';
 import { FleetLiveVehicle, RouteHistoryData, AlertItem } from '@/types/fleet';
 import { INITIAL_FLEET_VEHICLES, INITIAL_ALERTS } from '@/lib/mockData';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
@@ -28,6 +29,8 @@ export default function DashboardPage() {
   const [activeHistoryOnMap, setActiveHistoryOnMap] = useState<RouteHistoryData | null>(null);
   const [isVueltasOpen, setIsVueltasOpen] = useState<boolean>(false);
   const [vueltasFilterDriverId, setVueltasFilterDriverId] = useState<string | null>(null);
+  const [isChatOpen, setIsChatOpen] = useState<boolean>(false);
+  const [chatDriverId, setChatDriverId] = useState<string | null>(null);
 
   // Estado del simulador demo (desactivado por defecto para usar 100% GPS real)
   const [isSimulating, setIsSimulating] = useState<boolean>(false);
@@ -419,6 +422,99 @@ export default function DashboardPage() {
     return true;
   }, []);
 
+  const handleSendCentralMessage = useCallback(
+    async (vehicle: FleetLiveVehicle, messageText: string): Promise<boolean> => {
+      const cleanMsg = messageText.trim();
+      if (!cleanMsg) return false;
+
+      const now = new Date();
+      const fechaCl = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Santiago',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(now);
+      const horaExactaCl = new Intl.DateTimeFormat('es-CL', {
+        timeZone: 'America/Santiago',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).format(now);
+
+      if (isSupabaseConfigured && supabase) {
+        try {
+          const { error: insertErr } = await supabase.from('alerts').insert({
+            shift_id: vehicle.shift_id || null,
+            driver_id: vehicle.driver_id,
+            tipo: 'sin_senal',
+            detalle: {
+              origen: 'respuesta_central',
+              motivo: '💬 Mensaje de Central',
+              alerta: cleanMsg,
+              fecha: fechaCl,
+              hora: horaExactaCl,
+            },
+            atendida: true,
+          });
+          if (insertErr) return false;
+
+          // Marcar como atendidas las alertas de chat pendientes de ese conductor
+          await supabase
+            .from('alerts')
+            .update({ atendida: true })
+            .eq('driver_id', vehicle.driver_id)
+            .eq('atendida', false);
+
+          // Respaldar también en la categoría "gps" de OpsDasai si tiene turno activo
+          if (vehicle.shift_id) {
+            try {
+              const recordId = `gps-${vehicle.shift_id}`;
+              const { data: existing } = await supabase
+                .from('servicios')
+                .select('id, data')
+                .eq('id', recordId)
+                .maybeSingle();
+              if (existing?.data) {
+                const prevMensajes = Array.isArray(existing.data.mensajes) ? existing.data.mensajes : [];
+                const prevEventos = Array.isArray(existing.data.historialEventos) ? existing.data.historialEventos : [];
+                await supabase.from('servicios').upsert({
+                  id: recordId,
+                  data: {
+                    ...existing.data,
+                    mensajes: [
+                      ...prevMensajes,
+                      { fecha: fechaCl, hora: horaExactaCl, remitente: 'central', texto: cleanMsg },
+                    ].slice(-50),
+                    totalMensajes: prevMensajes.length + 1,
+                    historialEventos: [
+                      ...prevEventos,
+                      {
+                        tipo: 'chat',
+                        fecha: fechaCl,
+                        hora: horaExactaCl,
+                        detalle: `💬 Central envió: ${cleanMsg}`,
+                      },
+                    ].slice(-100),
+                    ultimaActualizacionISO: now.toISOString(),
+                  },
+                });
+              }
+            } catch (_) {}
+          }
+        } catch (_) {
+          return false;
+        }
+      }
+
+      setAlerts((prev) =>
+        prev.map((a) => (a.driver_id === vehicle.driver_id ? { ...a, atendida: true } : a))
+      );
+      return true;
+    },
+    []
+  );
+
   if (!isMounted) {
     return (
       <main className="flex w-screen h-[100dvh] items-center justify-center bg-slate-950 text-slate-400">
@@ -449,6 +545,10 @@ export default function DashboardPage() {
             onOpenVueltas={(driverId) => {
               setVueltasFilterDriverId(driverId || null);
               setIsVueltasOpen(true);
+            }}
+            onOpenChat={(driverId) => {
+              setChatDriverId(driverId || null);
+              setIsChatOpen(true);
             }}
             isSimulating={isSimulating}
             onToggleSimulation={() => setIsSimulating((prev) => !prev)}
@@ -492,6 +592,10 @@ export default function DashboardPage() {
             alerts={alerts}
             onAcknowledgeAlert={handleAcknowledgeAlert}
             onReplyToAlert={handleReplyToAlert}
+            onOpenChat={(driverId) => {
+              setChatDriverId(driverId || null);
+              setIsChatOpen(true);
+            }}
           />
 
           {/* Indicador de Trazado Histórico Activo */}
@@ -586,6 +690,16 @@ export default function DashboardPage() {
         vehicle={deviceStatusVehicle}
         isOpen={Boolean(deviceStatusVehicle)}
         onClose={() => setDeviceStatusVehicle(null)}
+      />
+
+      {/* Drawer de Chat Bidireccional Permanente por Conductor */}
+      <DriverChatDrawer
+        isOpen={isChatOpen}
+        onClose={() => setIsChatOpen(false)}
+        vehicles={vehicles}
+        initialDriverId={chatDriverId}
+        allAlerts={alerts}
+        onSendCentralMessage={handleSendCentralMessage}
       />
     </main>
   );

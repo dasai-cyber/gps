@@ -16,7 +16,8 @@ import {
   FileSpreadsheet, 
   Radio,
   RotateCw,
-  Package
+  Package,
+  MessageSquare
 } from 'lucide-react';
 
 interface FleetSidebarProps {
@@ -26,6 +27,7 @@ interface FleetSidebarProps {
   onOpenHistory: (vehicle: FleetLiveVehicle) => void;
   onOpenDeviceStatus: (vehicle: FleetLiveVehicle) => void;
   onOpenVueltas: (driverId?: string | null) => void;
+  onOpenChat: (driverId?: string | null) => void;
   isSimulating: boolean;
   onToggleSimulation: () => void;
 }
@@ -55,6 +57,7 @@ export default function FleetSidebar({
   onOpenHistory,
   onOpenDeviceStatus,
   onOpenVueltas,
+  onOpenChat,
   isSimulating,
   onToggleSimulation,
 }: FleetSidebarProps) {
@@ -274,7 +277,19 @@ export default function FleetSidebar({
                     <span>{vehicle.vueltas_hoy || 0} v. • {vehicle.sg_hoy || 0} SG</span>
                   </button>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenChat(vehicle.driver_id);
+                      }}
+                      className="p-1 px-2 text-pink-300 hover:text-white bg-[#5B14E5]/25 hover:bg-[#A824C9]/40 border border-[#FF4FA3]/40 rounded text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                      title="Abrir chat con este conductor"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Chat</span>
+                    </button>
+
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -284,7 +299,6 @@ export default function FleetSidebar({
                       title="Diagnóstico de dispositivo y batería"
                     >
                       <Smartphone className="w-3.5 h-3.5" />
-                      <span>Dispositivo</span>
                     </button>
 
                     <button
