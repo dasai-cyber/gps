@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { Map as MapIcon, Users, Radio, RotateCw } from 'lucide-react';
+import { Map as MapIcon, Users, Radio, RotateCw, PanelLeftClose, PanelLeftOpen, Maximize2, Minimize2 } from 'lucide-react';
 import FleetMapDynamic from '@/components/Map/FleetMapDynamic';
 import FleetSidebar from '@/components/Sidebar/FleetSidebar';
 import RouteHistoryModal from '@/components/History/RouteHistoryModal';
@@ -13,8 +13,12 @@ import { INITIAL_FLEET_VEHICLES, INITIAL_ALERTS } from '@/lib/mockData';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 
 export default function DashboardPage() {
-  const [vehicles, setVehicles] = useState<FleetLiveVehicle[]>(INITIAL_FLEET_VEHICLES);
-  const [alerts, setAlerts] = useState<AlertItem[]>(INITIAL_ALERTS);
+  const [vehicles, setVehicles] = useState<FleetLiveVehicle[]>(() =>
+    isSupabaseConfigured ? [] : INITIAL_FLEET_VEHICLES
+  );
+  const [alerts, setAlerts] = useState<AlertItem[]>(() =>
+    isSupabaseConfigured ? [] : INITIAL_ALERTS
+  );
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [isMounted, setIsMounted] = useState<boolean>(false);
 
@@ -27,12 +31,27 @@ export default function DashboardPage() {
 
   // Estado del simulador demo (desactivado por defecto para usar 100% GPS real)
   const [isSimulating, setIsSimulating] = useState<boolean>(false);
-  // Navegación móvil (Mapa vs Lista de Flota)
+  // Navegación móvil (Mapa vs Lista de Flota) y controles de tamaño del mapa en escritorio
   const [mobileTab, setMobileTab] = useState<'map' | 'list'>('map');
+  const [isDesktopSidebarOpen, setIsDesktopSidebarOpen] = useState<boolean>(true);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   useEffect(() => {
     setIsMounted(true);
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch (_) {}
+  };
 
   // Conexión Supabase Realtime (si está configurado con credenciales válidas)
   useEffect(() => {
@@ -217,7 +236,18 @@ export default function DashboardPage() {
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'alerts' },
         (payload) => {
-          setAlerts((prev) => [payload.new as AlertItem, ...prev]);
+          const item = payload.new as AlertItem;
+          if (!item || item.atendida || item.detalle?.origen === 'respuesta_central') return;
+          setAlerts((prev) => (prev.some((a) => a.id === item.id) ? prev : [item, ...prev]));
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'alerts' },
+        (payload) => {
+          const updated = payload.new as AlertItem;
+          if (!updated) return;
+          setAlerts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
         }
       )
       .subscribe();
@@ -408,7 +438,7 @@ export default function DashboardPage() {
         <div
           className={`${
             mobileTab === 'list' ? 'flex' : 'hidden'
-          } md:flex absolute inset-0 z-[950] md:static md:z-10 w-full md:w-96 h-full shrink-0`}
+          } ${isDesktopSidebarOpen ? 'md:flex' : 'md:hidden'} absolute inset-0 z-[950] md:static md:z-10 w-full md:w-80 lg:w-96 h-full shrink-0`}
         >
           <FleetSidebar
             vehicles={vehicles}
@@ -427,6 +457,27 @@ export default function DashboardPage() {
 
         {/* Área del Mapa en Pantalla Completa (siempre montada y con dimensiones reales) */}
         <section className="relative flex flex-1 min-h-0 h-full w-full">
+          {/* Controles flotantes de escritorio: expandir mapa / pantalla completa */}
+          <div className="hidden md:flex absolute top-3 left-3 z-[900] items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIsDesktopSidebarOpen((prev) => !prev)}
+              className="flex items-center gap-1.5 bg-slate-900/90 hover:bg-slate-800 backdrop-blur-md border border-slate-700/80 text-white text-xs font-semibold px-3 py-1.5 rounded-xl shadow-lg transition-colors"
+              title={isDesktopSidebarOpen ? 'Ocultar lista para agrandar el mapa' : 'Mostrar lista de flota'}
+            >
+              {isDesktopSidebarOpen ? <PanelLeftClose className="w-4 h-4 text-[#FF4FA3]" /> : <PanelLeftOpen className="w-4 h-4 text-[#FF4FA3]" />}
+              <span>{isDesktopSidebarOpen ? 'Agrandar mapa' : `Flota (${activeRouteCount} en ruta)`}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="flex items-center gap-1.5 bg-slate-900/90 hover:bg-slate-800 backdrop-blur-md border border-slate-700/80 text-white text-xs font-semibold px-2.5 py-1.5 rounded-xl shadow-lg transition-colors"
+              title={isFullscreen ? 'Salir de pantalla completa' : 'Ver mapa en pantalla completa'}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4 text-purple-300" /> : <Maximize2 className="w-4 h-4 text-purple-300" />}
+            </button>
+          </div>
           {/* Cabecera flotante compacta solo en móvil */}
           <div className="md:hidden absolute top-3 left-3 z-[900] flex items-center gap-2 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-full px-3 py-1.5 shadow-xl pointer-events-auto">
             <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />

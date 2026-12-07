@@ -88,7 +88,7 @@ export default function FleetSidebar({
     });
 
   return (
-    <aside className="w-full md:w-96 h-full flex flex-col bg-slate-900 md:border-r border-slate-800 text-slate-100 z-10 shadow-2xl overflow-hidden">
+    <aside className="w-full h-full flex flex-col bg-slate-900 md:border-r border-slate-800 text-slate-100 z-10 shadow-2xl overflow-hidden">
       {/* Header */}
       <div className="p-4 border-b border-slate-800">
         <div className="flex items-center justify-between mb-3">
