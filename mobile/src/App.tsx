@@ -56,6 +56,8 @@ interface GpsBackgroundPlugin {
     vehiculoTipo: string;
   }): Promise<{ started: boolean; needsPermission?: boolean; shiftId?: string }>;
   stopTracking(): Promise<{ stopped: boolean }>;
+  showChatNotification(options: { id: string; title: string; body: string }): Promise<{ shown: boolean }>;
+  requestNotificationPermission(): Promise<{ granted: boolean }>;
   getAppVersion(): Promise<{ versionCode: number; versionName: string }>;
   getState(): Promise<{
     isActive: boolean;
@@ -1736,6 +1738,13 @@ export default function App() {
             if (!alertedCentralIdsRef.current.has(latest.id)) {
               alertedCentralIdsRef.current.add(latest.id);
               playChimeAndVibrate();
+              if (HAS_NATIVE_BG_SERVICE) {
+                GpsBackground.showChatNotification({
+                  id: latest.id,
+                  title: '💬 Central Operaciones',
+                  body: latest.text,
+                }).catch(() => {});
+              }
             }
           } else {
             setLatestUnreadCentral(null);
@@ -1743,6 +1752,10 @@ export default function App() {
         }
       } catch (_) {}
     };
+
+    if (HAS_NATIVE_BG_SERVICE) {
+      GpsBackground.requestNotificationPermission().catch(() => {});
+    }
 
     refreshChatRef.current = loadChatHistory;
     loadChatHistory();

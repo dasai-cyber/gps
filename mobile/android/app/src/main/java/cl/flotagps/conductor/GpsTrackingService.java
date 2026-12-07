@@ -31,13 +31,17 @@ import androidx.core.content.ContextCompat;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -46,9 +50,12 @@ public class GpsTrackingService extends Service {
     private static final String TAG = "GpsTrackingService";
     public static final String PREFS_NAME = "gps_bg_tracking_prefs";
     private static final String CHANNEL_ID = "gps_conductor_turno_channel";
+    public static final String CHAT_CHANNEL_ID = "gps_conductor_chat_channel";
     private static final int NOTIFICATION_ID = 4201;
+    private static final int CHAT_NOTIFICATION_BASE_ID = 5200;
     private static final long INTERVAL_MOVING_MS = 5000L;
     private static final long INTERVAL_IDLE_MS = 10000L;
+    private static final long CHAT_POLL_INTERVAL_MS = 10000L;
 
     public static final String ACTION_START = "cl.flotagps.conductor.ACTION_START";
     public static final String ACTION_STOP = "cl.flotagps.conductor.ACTION_STOP";
@@ -65,6 +72,7 @@ public class GpsTrackingService extends Service {
     private volatile long previousSentTimeMs = 0L;
     private volatile long lastFixWallTimeMs = 0L;
     private volatile long lastGpsFixWallTimeMs = 0L;
+    private volatile long lastChatPollWallTimeMs = 0L;
     private volatile double lastRealSpeedKmh = 0.0;
     private boolean isRunning = false;
 
@@ -190,6 +198,10 @@ public class GpsTrackingService extends Service {
                     attachLocationListeners();
                 }
                 sendCurrentLocation();
+                if (System.currentTimeMillis() - lastChatPollWallTimeMs >= CHAT_POLL_INTERVAL_MS) {
+                    lastChatPollWallTimeMs = System.currentTimeMillis();
+                    checkCentralChatReplies();
+                }
                 long nextDelay = lastRealSpeedKmh >= 3.0 ? INTERVAL_MOVING_MS : INTERVAL_IDLE_MS;
                 handler.postDelayed(this, nextDelay);
             }
@@ -484,7 +496,166 @@ public class GpsTrackingService extends Service {
         }
     }
 
+    // Consultar en segundo plano si Central respondió un mensaje (funciona incluso con pantalla apagada)
+    private void checkCentralChatReplies() {
+        final SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        final String supabaseUrl = prefs.getString("supabase_url", "");
+        final String supabaseKey = prefs.getString("supabase_key", "");
+        final String driverId = prefs.getString("driver_id", "");
+
+        if (supabaseUrl == null || supabaseUrl.isEmpty() || supabaseKey == null || supabaseKey.isEmpty() || driverId == null || driverId.isEmpty()) {
+            return;
+        }
+
+        networkExecutor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(supabaseUrl + "/rest/v1/alerts?driver_id=eq." + driverId + "&select=id,detalle,created_at&order=created_at.desc&limit=8");
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("apikey", supabaseKey);
+                conn.setRequestProperty("Authorization", "Bearer " + supabaseKey);
+
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) return;
+
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line);
+                    }
+                }
+
+                JSONArray rows = new JSONArray(sb.toString());
+                boolean alreadySeeded = prefs.getBoolean("chat_notif_seeded", false);
+
+                if (!alreadySeeded) {
+                    Set<String> seedSet = new HashSet<>(prefs.getStringSet("notified_chat_ids", new HashSet<>()));
+                    for (int i = 0; i < rows.length(); i++) {
+                        JSONObject row = rows.optJSONObject(i);
+                        if (row == null) continue;
+                        JSONObject det = row.optJSONObject("detalle");
+                        if (det != null && "respuesta_central".equals(det.optString("origen"))) {
+                            String id = row.optString("id", "");
+                            if (!id.isEmpty()) seedSet.add(id);
+                        }
+                    }
+                    prefs.edit()
+                        .putBoolean("chat_notif_seeded", true)
+                        .putStringSet("notified_chat_ids", seedSet)
+                        .apply();
+                    return;
+                }
+
+                // Recorrer de más antiguo a más nuevo para notificar en orden
+                for (int i = rows.length() - 1; i >= 0; i--) {
+                    JSONObject row = rows.optJSONObject(i);
+                    if (row == null) continue;
+                    JSONObject det = row.optJSONObject("detalle");
+                    if (det == null || !"respuesta_central".equals(det.optString("origen"))) continue;
+                    String msgId = row.optString("id", "");
+                    String body = det.optString("alerta", "");
+                    if (!msgId.isEmpty() && !body.isEmpty()) {
+                        postChatNotification(getApplicationContext(), msgId, "💬 Central Operaciones", body);
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Error consultando chat en segundo plano: " + t.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    public static void ensureChatNotificationChannel(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (manager == null) return;
+                NotificationChannel channel = new NotificationChannel(
+                    CHAT_CHANNEL_ID,
+                    "Mensajes de Central",
+                    NotificationManager.IMPORTANCE_HIGH
+                );
+                channel.setDescription("Notificaciones emergentes con sonido cuando Central responde un mensaje.");
+                channel.enableVibration(true);
+                channel.setVibrationPattern(new long[]{0, 280, 120, 280});
+                channel.setShowBadge(true);
+                manager.createNotificationChannel(channel);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    public static synchronized boolean postChatNotification(Context context, String msgId, String title, String body) {
+        try {
+            if (context == null || body == null || body.trim().isEmpty()) return false;
+
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            Set<String> prevSet = prefs.getStringSet("notified_chat_ids", null);
+            Set<String> notified = prevSet != null ? new HashSet<>(prevSet) : new HashSet<>();
+
+            if (msgId != null && !msgId.isEmpty()) {
+                if (notified.contains(msgId)) {
+                    return false;
+                }
+                notified.add(msgId);
+                // Evitar crecimiento ilimitado
+                if (notified.size() > 80) {
+                    notified.clear();
+                    notified.add(msgId);
+                }
+                prefs.edit()
+                    .putBoolean("chat_notif_seeded", true)
+                    .putStringSet("notified_chat_ids", notified)
+                    .apply();
+            }
+
+            if (Build.VERSION.SDK_INT >= 33) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    Log.w(TAG, "Sin permiso POST_NOTIFICATIONS para mostrar notificación de chat");
+                    return false;
+                }
+            }
+
+            ensureChatNotificationChannel(context);
+
+            Intent openIntent = new Intent(context, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                flags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent pendingIntent = PendingIntent.getActivity(context, 101, openIntent, flags);
+
+            Notification notification = new NotificationCompat.Builder(context, CHAT_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setContentTitle(title != null && !title.isEmpty() ? title : "💬 Central Operaciones")
+                .setContentText(body)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build();
+
+            NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) {
+                int notifId = CHAT_NOTIFICATION_BASE_ID + Math.abs((msgId != null ? msgId : body).hashCode() % 500);
+                manager.notify(notifId, notification);
+                return true;
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "Error publicando notificación de chat: " + t.getMessage(), t);
+        }
+        return false;
+    }
+
     private void createNotificationChannel() {
+        ensureChatNotificationChannel(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,

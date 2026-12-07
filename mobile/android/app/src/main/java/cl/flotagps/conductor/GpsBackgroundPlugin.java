@@ -8,6 +8,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
 
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSObject;
@@ -141,6 +142,51 @@ public class GpsBackgroundPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("stopped", true);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void showChatNotification(PluginCall call) {
+        try {
+            String msgId = call.getString("id", "");
+            String title = call.getString("title", "💬 Central Operaciones");
+            String body = call.getString("body", "");
+            boolean shown = GpsTrackingService.postChatNotification(getContext(), msgId, title, body);
+            JSObject ret = new JSObject();
+            ret.put("shown", shown);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("shown", false);
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void requestNotificationPermission(PluginCall call) {
+        try {
+            GpsTrackingService.ensureChatNotificationChannel(getContext());
+            if (Build.VERSION.SDK_INT >= 33) {
+                boolean granted = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+                if (!granted && getActivity() != null) {
+                    ActivityCompat.requestPermissions(
+                        getActivity(),
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                        4209
+                    );
+                }
+                JSObject ret = new JSObject();
+                ret.put("granted", granted);
+                call.resolve(ret);
+                return;
+            }
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+        } catch (Throwable ignored) {
+            JSObject ret = new JSObject();
+            ret.put("granted", false);
+            call.resolve(ret);
+        }
     }
 
     @PluginMethod
