@@ -19,6 +19,7 @@ interface ChatBubble {
   sender: 'driver' | 'central';
   text: string;
   createdAt: string;
+  imageUrl?: string | null;
 }
 
 export default function DriverChatDrawer({
@@ -35,6 +36,7 @@ export default function DriverChatDrawer({
   const [loadingMsgs, setLoadingMsgs] = useState<boolean>(false);
   const [draft, setDraft] = useState<string>('');
   const [sending, setSending] = useState<boolean>(false);
+  const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -53,9 +55,14 @@ export default function DriverChatDrawer({
     const map = new Map<string, { lastText: string; lastTime: string; unread: number }>();
     allAlerts.forEach((a) => {
       const origen = a.detalle?.origen;
-      if (!a.driver_id || (origen !== 'chat_conductor' && origen !== 'respuesta_central')) return;
+      if (
+        !a.driver_id ||
+        (origen !== 'chat_conductor' && origen !== 'respuesta_central' && origen !== 'foto_conductor')
+      ) {
+        return;
+      }
       const cur = map.get(a.driver_id);
-      const isUnread = origen === 'chat_conductor' && !a.atendida;
+      const isUnread = (origen === 'chat_conductor' || origen === 'foto_conductor') && !a.atendida;
       if (!cur) {
         map.set(a.driver_id, {
           lastText: (origen === 'respuesta_central' ? 'Tú: ' : '') + (a.detalle?.alerta || ''),
@@ -122,7 +129,9 @@ export default function DriverChatDrawer({
           const thread: ChatBubble[] = data
             .filter(
               (row: any) =>
-                row.detalle?.origen === 'chat_conductor' || row.detalle?.origen === 'respuesta_central'
+                row.detalle?.origen === 'chat_conductor' ||
+                row.detalle?.origen === 'respuesta_central' ||
+                row.detalle?.origen === 'foto_conductor'
             )
             .reverse()
             .map((row: any) => ({
@@ -130,6 +139,7 @@ export default function DriverChatDrawer({
               sender: row.detalle?.origen === 'respuesta_central' ? 'central' : 'driver',
               text: String(row.detalle?.alerta || ''),
               createdAt: row.created_at,
+              imageUrl: row.detalle?.imagenBase64 || row.detalle?.previewBase64 || null,
             }));
           setMessages(thread);
         }
@@ -148,7 +158,11 @@ export default function DriverChatDrawer({
         { event: 'INSERT', schema: 'public', table: 'alerts', filter: `driver_id=eq.${selectedDriverId}` },
         (payload: any) => {
           const row = payload.new;
-          if (row?.detalle?.origen === 'chat_conductor' || row?.detalle?.origen === 'respuesta_central') {
+          if (
+            row?.detalle?.origen === 'chat_conductor' ||
+            row?.detalle?.origen === 'respuesta_central' ||
+            row?.detalle?.origen === 'foto_conductor'
+          ) {
             loadThread();
           }
         }
@@ -319,6 +333,20 @@ export default function DriverChatDrawer({
                           {selectedVehicle.conductor_nombre}
                         </div>
                       )}
+                      {m.imageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setZoomImageUrl(m.imageUrl || null)}
+                          className="block mb-1.5 rounded-xl overflow-hidden border border-slate-600/80 hover:opacity-95 transition-opacity"
+                          title="Clic para ampliar imagen"
+                        >
+                          <img
+                            src={m.imageUrl}
+                            alt="Imagen enviada por conductor"
+                            className="max-h-56 w-full object-cover rounded-xl"
+                          />
+                        </button>
+                      )}
                       <div className="break-words">{m.text}</div>
                       <div
                         className={`text-[10px] text-right mt-1 ${
@@ -363,6 +391,29 @@ export default function DriverChatDrawer({
           </div>
         )}
       </div>
+
+      {/* Lightbox para ampliar imagen enviada por el conductor */}
+      {zoomImageUrl && (
+        <div
+          onClick={() => setZoomImageUrl(null)}
+          className="fixed inset-0 z-[1250] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="relative max-w-2xl w-full flex flex-col items-center">
+            <button
+              type="button"
+              onClick={() => setZoomImageUrl(null)}
+              className="self-end mb-2 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={zoomImageUrl}
+              alt="Imagen ampliada"
+              className="max-h-[84dvh] max-w-full object-contain rounded-2xl shadow-2xl border border-slate-700"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

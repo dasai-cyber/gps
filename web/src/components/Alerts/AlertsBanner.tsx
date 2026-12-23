@@ -348,6 +348,20 @@ export default function AlertsBanner({
                             <div className="mt-0.5 shrink-0">{icon}</div>
                             <div className="min-w-0">
                               <div className="font-bold text-xs text-white truncate">{title}</div>
+                              {(alert.detalle?.imagenBase64 || alert.detalle?.previewBase64) && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenChat(alert.driver_id || null)}
+                                  className="block mt-1.5 rounded-lg overflow-hidden border border-slate-700 hover:opacity-90"
+                                  title="Abrir en el chat para ver en grande"
+                                >
+                                  <img
+                                    src={alert.detalle.imagenBase64 || alert.detalle.previewBase64}
+                                    alt="Foto enviada por chofer"
+                                    className="max-h-32 w-full object-cover"
+                                  />
+                                </button>
+                              )}
                               <div className="text-xs text-slate-100 mt-0.5 break-words bg-slate-950/60 rounded-lg px-2.5 py-1.5 border border-slate-800/80">
                                 {alert.detalle?.alerta || alert.detalle?.motivo || 'Detalle no disponible'}
                               </div>

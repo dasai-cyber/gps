@@ -32,6 +32,8 @@ import {
   Pencil,
   Copy,
   Check,
+  Play,
+  Square,
 } from 'lucide-react';
 import logoImg from './assets/logo.png';
 import DriverMapView from './components/DriverMapView';
@@ -294,12 +296,13 @@ export default function App() {
   const [editSgVal, setEditSgVal] = useState<string>('');
   const [editObsVal, setEditObsVal] = useState<string>('');
 
-  // Chat / Mensaje a Central (bidireccional en tiempo real con lectura persistente)
+  // Chat / Mensaje a Central (bidireccional en tiempo real con lectura persistente + fotos)
   const [chatText, setChatText] = useState<string>('');
   const [sendingChat, setSendingChat] = useState<boolean>(false);
   const [chatMessages, setChatMessages] = useState<
-    Array<{ id: string; sender: 'driver' | 'central'; text: string; time: string }>
+    Array<{ id: string; sender: 'driver' | 'central'; text: string; time: string; imageUrl?: string | null }>
   >([]);
+  const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [latestUnreadCentral, setLatestUnreadCentral] = useState<{ id: string; text: string; time: string } | null>(null);
 
@@ -1696,7 +1699,9 @@ export default function App() {
         const relevant = data
           .filter(
             (row: any) =>
-              row.detalle?.origen === 'chat_conductor' || row.detalle?.origen === 'respuesta_central'
+              row.detalle?.origen === 'chat_conductor' ||
+              row.detalle?.origen === 'respuesta_central' ||
+              row.detalle?.origen === 'foto_conductor'
           )
           .reverse();
 
@@ -1707,6 +1712,7 @@ export default function App() {
             sender: (row.detalle?.origen === 'respuesta_central' ? 'central' : 'driver') as 'driver' | 'central',
             text: String(row.detalle?.alerta || ''),
             time: dt.hora,
+            imageUrl: row.detalle?.imagenBase64 || row.detalle?.previewBase64 || null,
           };
         });
 
@@ -1776,7 +1782,11 @@ export default function App() {
         { event: 'INSERT', schema: 'public', table: 'alerts', filter: `driver_id=eq.${driverId}` },
         (payload: any) => {
           const row = payload.new;
-          if (row?.detalle?.origen === 'respuesta_central' || row?.detalle?.origen === 'chat_conductor') {
+          if (
+            row?.detalle?.origen === 'respuesta_central' ||
+            row?.detalle?.origen === 'chat_conductor' ||
+            row?.detalle?.origen === 'foto_conductor'
+          ) {
             loadChatHistory();
           }
         }
@@ -1873,30 +1883,62 @@ export default function App() {
     }
   };
 
-  // Widget: Enviar Foto / Evidencia (tabla alerts + imagen comprimida en categoría gps OpsDasai)
+  // Widget: Enviar Foto / Evidencia (tabla alerts con imagen visible en chat + categoría gps OpsDasai)
   const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setSendingChat(true);
     try {
       const dt = getChileDateTime();
       const tamanoKb = Math.max(1, Math.round(file.size / 1024));
       const previewBase64 = await compressImageToBase64(file);
+      const caption = `📷 Foto: ${file.name} (${tamanoKb} KB)`;
 
-      await supabase.from('alerts').insert({
-        shift_id: activeShiftId || null,
-        driver_id: driverId || null,
-        tipo: 'sin_senal',
-        detalle: {
-          origen: 'foto_conductor',
-          motivo: `📷 Foto registrada por ${driverName} (${selectedPatente})`,
-          alerta: `Evidencia adjunta: ${file.name} (${tamanoKb} KB) a las ${dt.horaExacta} en ${currentCoords.lat.toFixed(5)}, ${currentCoords.lng.toFixed(5)}`,
-          lat: currentCoords.lat,
-          lng: currentCoords.lng,
-          fecha: dt.fecha,
-          hora: dt.horaExacta,
-        },
-        atendida: false,
-      });
+      const photoDetalle = {
+        origen: 'foto_conductor',
+        motivo: `📷 Foto enviada por ${driverName} (${selectedPatente})`,
+        alerta: caption,
+        imagenBase64: previewBase64,
+        nombreArchivo: file.name,
+        tamanoKb,
+        lat: currentCoords.lat,
+        lng: currentCoords.lng,
+        fecha: dt.fecha,
+        hora: dt.horaExacta,
+      };
+
+      let { data: inserted, error: insertErr } = await supabase
+        .from('alerts')
+        .insert({
+          shift_id: activeShiftId || null,
+          driver_id: driverId || null,
+          tipo: 'sin_senal',
+          detalle: photoDetalle,
+          atendida: false,
+        })
+        .select('id')
+        .single();
+
+      if (insertErr) {
+        const retry = await supabase
+          .from('alerts')
+          .insert({
+            shift_id: null,
+            driver_id: driverId || null,
+            tipo: 'sin_senal',
+            detalle: photoDetalle,
+            atendida: false,
+          })
+          .select('id')
+          .single();
+        inserted = retry.data;
+        insertErr = retry.error;
+      }
+
+      if (insertErr) {
+        showToast('No se pudo enviar la foto: ' + insertErr.message, 'err');
+        return;
+      }
 
       await syncVueltasToOpsDasai(vueltas, {
         fotoEntry: {
@@ -1916,10 +1958,20 @@ export default function App() {
         },
       });
 
-      showToast(`📷 Foto "${file.name}" guardada en GPS`, 'ok');
+      setChatMessages((prev) => {
+        const nextId = String(inserted?.id || Date.now());
+        if (prev.some((m) => m.id === nextId)) return prev;
+        return [
+          ...prev,
+          { id: nextId, sender: 'driver', text: caption, time: dt.hora, imageUrl: previewBase64 },
+        ];
+      });
+
+      showToast(`📷 Foto enviada al chat y guardada en GPS`, 'ok');
     } catch (_) {
       showToast('No se pudo reportar la foto.', 'err');
     } finally {
+      setSendingChat(false);
       if (photoInputRef.current) photoInputRef.current.value = '';
     }
   };
@@ -2040,12 +2092,11 @@ export default function App() {
   // ========================== APP PRINCIPAL ESTILO WIATAG + PALETA LOGO DASAI ==========================
   return (
     <div className="h-[100dvh] w-full bg-[#F7F3FC] text-[#2B1055] flex flex-col font-sans overflow-hidden">
-      {/* Input oculto de cámara nativa */}
+      {/* Input oculto de cámara / galería */}
       <input
         ref={photoInputRef}
         type="file"
         accept="image/*"
-        capture="environment"
         onChange={handlePhotoSelected}
         className="hidden"
       />
@@ -2316,60 +2367,74 @@ export default function App() {
         />
       )}
 
-      {/* Barra Inferior Persistente: RASTREADOR (WiaTag + paleta oficial Dasai) */}
-      <footer className="shrink-0 bg-white rounded-t-3xl shadow-[0_-6px_26px_rgba(91,20,229,0.10)] border-t border-[#E8DCFA] px-5 pt-2.5 pb-4 z-30">
+      {/* Barra Inferior Persistente: RASTREADOR + Botones Iniciar / Terminar Turno */}
+      <footer className="shrink-0 bg-white rounded-t-3xl shadow-[0_-6px_26px_rgba(91,20,229,0.10)] border-t border-[#E8DCFA] px-4 pt-2.5 pb-3.5 z-30">
         {/* Indicador superior tipo handle */}
-        <div className="w-10 h-1 bg-[#D9C7F5] rounded-full mx-auto mb-3" />
+        <div className="w-10 h-1 bg-[#D9C7F5] rounded-full mx-auto mb-2.5" />
 
-        <div className="max-w-md mx-auto">
-          <div className="flex items-center justify-between mb-2">
+        <div className="max-w-md mx-auto space-y-2.5">
+          <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="text-xl font-bold text-[#2B1055] tracking-tight">Rastreador</span>
-              {isShiftActive && (
-                <span className="text-[10px] font-bold uppercase tracking-wider bg-gradient-to-r from-[#5B14E5]/10 to-[#FF4FA3]/15 text-[#7C1CE8] border border-[#DFC7FB] px-2 py-0.5 rounded-full">
-                  En turno
-                </span>
-              )}
+              <span className="text-base font-black text-[#2B1055] tracking-tight">Rastreador GPS</span>
+              <span
+                className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                  isShiftActive
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-[#F7F3FC] text-[#6B548A] border-[#E2D4F8]'
+                }`}
+              >
+                {isShiftActive ? 'En turno' : 'Sin turno'}
+              </span>
             </div>
 
-            {/* Switch estilo Android/WiaTag con degradado Dasai */}
+            <span className="text-[11px] font-semibold text-[#5E477D]">
+              ±{Math.round(gpsAccuracy)} m • {speedKmh} km/h • {batteryLevel}%
+            </span>
+          </div>
+
+          {/* Dos botones claros: INICIAR TURNO y TERMINAR TURNO */}
+          <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              role="switch"
-              aria-checked={isShiftActive}
-              onClick={isShiftActive ? handleStopShift : handleStartShift}
-              className={`relative inline-flex h-8 w-14 items-center rounded-full transition-all duration-200 focus:outline-none ${
+              onClick={handleStartShift}
+              disabled={isShiftActive}
+              className={`py-2.5 px-3 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] ${
                 isShiftActive
-                  ? 'bg-gradient-to-r from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] shadow-md shadow-[#A824C9]/30'
-                  : 'bg-[#E6DCF5]'
+                  ? 'bg-emerald-50 text-emerald-600 border border-emerald-200 opacity-75 cursor-default'
+                  : 'bg-gradient-to-r from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] text-white shadow-md shadow-[#A824C9]/30 hover:opacity-95'
               }`}
-              title={isShiftActive ? 'Apagar rastreador y terminar turno' : 'Encender rastreador e iniciar turno'}
             >
-              <span
-                className={`inline-block h-6 w-6 transform rounded-full shadow-md transition-transform duration-200 ${
-                  isShiftActive ? 'translate-x-7 bg-white' : 'translate-x-1 bg-[#957BB8]'
-                }`}
-              />
+              <Play className="w-4 h-4 fill-current" />
+              <span>{isShiftActive ? 'Turno Iniciado' : 'Iniciar Turno'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleStopShift}
+              disabled={!isShiftActive}
+              className={`py-2.5 px-3 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] ${
+                isShiftActive
+                  ? 'bg-[#EF4444] hover:bg-red-600 text-white shadow-md shadow-red-500/25'
+                  : 'bg-[#F3EEF9] text-[#A28EC0] border border-[#E5DAF5] cursor-not-allowed'
+              }`}
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span>Terminar Turno</span>
             </button>
           </div>
 
-          <div className="space-y-1 text-xs text-[#5E477D]">
-            <div className="flex items-center gap-2">
-              <Target className="w-4 h-4 text-[#7C1CE8] shrink-0" />
-              <span>
-                Precisión ±{Math.round(gpsAccuracy)} m • {speedKmh} km/h • Batería {batteryLevel}%
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Mail className="w-4 h-4 text-[#E62E8A] shrink-0" />
-              <span>
+          <div className="flex items-center justify-between text-[11px] text-[#5E477D] px-0.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Mail className="w-3.5 h-3.5 text-[#E62E8A] shrink-0" />
+              <span className="truncate">
                 {!isShiftActive
-                  ? 'Rastreador apagado • Activa el interruptor para iniciar turno'
+                  ? 'Presiona Iniciar Turno para activar el GPS'
                   : secondsSinceLastMsg !== null
-                  ? `Mensaje enviado hace ${secondsSinceLastMsg} s`
+                  ? `GPS enviado hace ${secondsSinceLastMsg} s`
                   : `Último reporte: ${lastTransmittedTime}`}
               </span>
             </div>
+            <Target className="w-3.5 h-3.5 text-[#7C1CE8] shrink-0" />
           </div>
         </div>
       </footer>
@@ -2636,7 +2701,20 @@ export default function App() {
                       {m.sender === 'central' && (
                         <div className="text-[10px] font-black text-[#E62E8A] mb-0.5">Central Operaciones</div>
                       )}
-                      <div className="font-medium break-words">{m.text}</div>
+                      {m.imageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewPhotoUrl(m.imageUrl || null)}
+                          className="block mb-1.5 rounded-xl overflow-hidden border border-white/25"
+                        >
+                          <img
+                            src={m.imageUrl}
+                            alt="Foto enviada"
+                            className="max-h-48 w-full object-cover rounded-xl"
+                          />
+                        </button>
+                      )}
+                      {m.text && <div className="font-medium break-words">{m.text}</div>}
                       <div
                         className={`text-[10px] text-right mt-1 ${
                           m.sender === 'driver' ? 'text-white/75' : 'text-[#8A73A8]'
@@ -2652,11 +2730,20 @@ export default function App() {
             </div>
 
             <form onSubmit={handleSendChat} className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={sendingChat}
+                onClick={() => photoInputRef.current?.click()}
+                className="p-2.5 rounded-xl bg-[#F7F3FC] border border-[#DCCBF6] text-[#5B14E5] hover:bg-[#EFE5FC] disabled:opacity-50 shrink-0"
+                title="Adjuntar foto o imagen"
+              >
+                <Camera className="w-4 h-4" />
+              </button>
               <input
                 type="text"
                 value={chatText}
                 onChange={(e) => setChatText(e.target.value)}
-                placeholder="Ej: Llegué a local, esperando carga..."
+                placeholder="Escribe o envía una foto..."
                 className="flex-1 bg-[#F7F3FC] border border-[#E2D4F8] rounded-xl px-3.5 py-2.5 text-xs text-[#2B1055] focus:border-[#A824C9] focus:bg-white focus:outline-none"
                 required
               />
@@ -2668,6 +2755,29 @@ export default function App() {
                 <Send className="w-4 h-4" />
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox para ver foto del chat en tamaño completo */}
+      {previewPhotoUrl && (
+        <div
+          onClick={() => setPreviewPhotoUrl(null)}
+          className="fixed inset-0 bg-black/85 z-[960] flex items-center justify-center p-4"
+        >
+          <div className="relative max-w-md w-full">
+            <button
+              type="button"
+              onClick={() => setPreviewPhotoUrl(null)}
+              className="absolute -top-10 right-0 p-2 rounded-full bg-white/15 text-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={previewPhotoUrl}
+              alt="Vista previa"
+              className="w-full max-h-[82dvh] object-contain rounded-2xl shadow-2xl"
+            />
           </div>
         </div>
       )}
