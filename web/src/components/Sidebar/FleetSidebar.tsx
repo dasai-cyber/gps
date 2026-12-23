@@ -40,6 +40,22 @@ const FILTER_LABELS: Record<'all' | OperationalState, string> = {
   fuera_de_turno: 'Sin turno',
 };
 
+function getDriverCustomDotClass(estado?: string | null): string {
+  if (estado === 'Cargando') return 'bg-blue-400 animate-pulse';
+  if (estado === 'En entrega') return 'bg-purple-400 animate-pulse';
+  if (estado === 'En pausa') return 'bg-amber-400';
+  if (estado === 'Incidente') return 'bg-red-500 animate-ping';
+  return 'bg-emerald-400 animate-pulse';
+}
+
+function getDriverCustomTextClass(estado?: string | null): string {
+  if (estado === 'Cargando') return 'text-blue-300';
+  if (estado === 'En entrega') return 'text-purple-300';
+  if (estado === 'En pausa') return 'text-amber-300';
+  if (estado === 'Incidente') return 'text-red-400 font-bold';
+  return 'text-emerald-300';
+}
+
 function formatRelativeTime(isoString: string): string {
   try {
     const d = new Date(isoString);
@@ -202,7 +218,18 @@ export default function FleetSidebar({
                     {vehicle.shift_activo && vehicle.tiene_gps_real === false ? (
                       <>
                         <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
-                        <span className="text-[11px] font-semibold text-amber-300">Esperando GPS</span>
+                        <span className="text-[11px] font-semibold text-amber-300">
+                          {vehicle.estado_chofer && vehicle.estado_chofer !== 'En ruta'
+                            ? `${vehicle.estado_chofer} • GPS...`
+                            : 'Esperando GPS'}
+                        </span>
+                      </>
+                    ) : vehicle.shift_activo && vehicle.estado_chofer ? (
+                      <>
+                        <span className={`w-2.5 h-2.5 rounded-full ${getDriverCustomDotClass(vehicle.estado_chofer)}`} />
+                        <span className={`text-[11px] font-semibold ${getDriverCustomTextClass(vehicle.estado_chofer)}`}>
+                          {vehicle.estado_chofer}
+                        </span>
                       </>
                     ) : (
                       <>

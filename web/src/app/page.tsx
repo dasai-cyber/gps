@@ -112,6 +112,7 @@ export default function DashboardPage() {
             .map((v: any) => v.shift_id as string);
 
           const latestLocByShift = new Map<string, any>();
+          const estadoByShift = new Map<string, string>();
           if (activeShiftIds.length > 0) {
             try {
               const { data: recentLocs } = await supabase!
@@ -124,6 +125,24 @@ export default function DashboardPage() {
                 recentLocs.forEach((loc: any) => {
                   if (!latestLocByShift.has(loc.shift_id)) {
                     latestLocByShift.set(loc.shift_id, loc);
+                  }
+                });
+              }
+            } catch (_) {}
+
+            // Leer estado real del chofer (En ruta, Cargando, En entrega, En pausa, Incidente) desde categoría gps
+            try {
+              const gpsIds = activeShiftIds.map((id) => `gps-${id}`);
+              const { data: gpsSrvRows } = await supabase!
+                .from('servicios')
+                .select('id, data')
+                .in('id', gpsIds);
+              if (gpsSrvRows) {
+                gpsSrvRows.forEach((row: any) => {
+                  const sid = String(row.id || '').replace(/^gps-/, '');
+                  const est = row.data?.estado;
+                  if (sid && est) {
+                    estadoByShift.set(sid, String(est));
                   }
                 });
               }
@@ -156,8 +175,9 @@ export default function DashboardPage() {
               ultima_ubicacion: realLoc ? realLoc.recorded_at : v.ultima_ubicacion,
               vehiculo_patente: v.vehiculo_patente || techInfo?.patente || 'SIN ASIGNAR',
               vehiculo_tipo: v.vehiculo_tipo || techInfo?.tipo || 'Vehículo de Flota',
-              // Mientras el chofer tenga turno activo, siempre permanece En Ruta hasta Terminar Turno
+              // Mientras el chofer tenga turno activo, siempre permanece activo hasta Terminar Turno
               estado_operativo: v.shift_activo ? 'en_movimiento' : 'fuera_de_turno',
+              estado_chofer: v.shift_activo ? (v.shift_id ? estadoByShift.get(v.shift_id) || 'En ruta' : 'En ruta') : null,
               vueltas_hoy: vStats?.vueltas || 0,
               sg_hoy: vStats?.sg || 0,
               tiene_gps_real: tieneGpsReal,
@@ -233,6 +253,16 @@ export default function DashboardPage() {
         { event: '*', schema: 'public', table: 'shift_vueltas' },
         () => {
           fetchInitialData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'servicios' },
+        (payload: any) => {
+          const row = payload.new;
+          if (row?.id && String(row.id).startsWith('gps-')) {
+            fetchInitialData();
+          }
         }
       )
       .on(

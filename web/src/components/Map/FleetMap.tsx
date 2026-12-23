@@ -12,6 +12,14 @@ interface FleetMapProps {
   onCloseHistory?: () => void;
 }
 
+const DRIVER_CUSTOM_STATUS_COLORS: Record<string, { bg: string; border: string; label: string }> = {
+  'En ruta': { bg: '#10b981', border: '#059669', label: 'En ruta' },
+  Cargando: { bg: '#3b82f6', border: '#2563eb', label: 'Cargando' },
+  'En entrega': { bg: '#8b5cf6', border: '#7c3aed', label: 'En entrega' },
+  'En pausa': { bg: '#f59e0b', border: '#d97706', label: 'En pausa' },
+  Incidente: { bg: '#ef4444', border: '#dc2626', label: 'Incidente' },
+};
+
 const STATUS_COLORS: Record<OperationalState, { bg: string; border: string; text: string; label: string }> = {
   en_movimiento: { bg: '#10b981', border: '#059669', text: 'text-emerald-700', label: 'En ruta' },
   detenido: { bg: '#f59e0b', border: '#d97706', text: 'text-amber-700', label: 'Detenido' },
@@ -94,7 +102,18 @@ export default function FleetMap({
 
     vehiclesToDisplay.forEach((vehicle) => {
       const isSelected = vehicle.driver_id === selectedVehicleId;
-      const statusConfig = STATUS_COLORS[vehicle.estado_operativo] || STATUS_COLORS.fuera_de_turno;
+      const baseStatusConfig = STATUS_COLORS[vehicle.estado_operativo] || STATUS_COLORS.fuera_de_turno;
+      const customDriverStatus =
+        vehicle.shift_activo && vehicle.estado_chofer
+          ? DRIVER_CUSTOM_STATUS_COLORS[vehicle.estado_chofer] || {
+              bg: '#8b5cf6',
+              border: '#7c3aed',
+              label: vehicle.estado_chofer,
+            }
+          : null;
+      const statusConfig = customDriverStatus
+        ? { ...baseStatusConfig, ...customDriverStatus }
+        : baseStatusConfig;
       const heading = vehicle.heading || 0;
       const isMoving = vehicle.estado_operativo === 'en_movimiento';
 
