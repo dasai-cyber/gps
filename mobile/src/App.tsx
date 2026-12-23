@@ -34,6 +34,7 @@ import {
   Check,
   Play,
   Square,
+  Image as ImageIcon,
 } from 'lucide-react';
 import logoImg from './assets/logo.png';
 import DriverMapView from './components/DriverMapView';
@@ -303,6 +304,14 @@ export default function App() {
     Array<{ id: string; sender: 'driver' | 'central'; text: string; time: string; imageUrl?: string | null }>
   >([]);
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
+  const [showPhotoSourceSheet, setShowPhotoSourceSheet] = useState<boolean>(false);
+  const [pendingPhoto, setPendingPhoto] = useState<{
+    fileName: string;
+    tamanoKb: number;
+    previewBase64: string;
+    caption: string;
+  } | null>(null);
+  const [sendingPhoto, setSendingPhoto] = useState<boolean>(false);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [latestUnreadCentral, setLatestUnreadCentral] = useState<{ id: string; text: string; time: string } | null>(null);
 
@@ -310,7 +319,8 @@ export default function App() {
   const trackingIntervalRef = useRef<any>(null);
   const lastLocationRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
   const lastNativeTimeStrRef = useRef<string>('');
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const lastOpsLocSyncRef = useRef<number>(0);
   const alertedCentralIdsRef = useRef<Set<string>>(new Set());
   const chatSheetOpenRef = useRef<boolean>(false);
@@ -1883,23 +1893,48 @@ export default function App() {
     }
   };
 
-  // Widget: Enviar Foto / Evidencia (tabla alerts con imagen visible en chat + categoría gps OpsDasai)
+  // Paso 1: Capturar/elegir foto y mostrar vista previa de confirmación ANTES de enviar
   const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setSendingChat(true);
+    setShowPhotoSourceSheet(false);
     try {
-      const dt = getChileDateTime();
       const tamanoKb = Math.max(1, Math.round(file.size / 1024));
       const previewBase64 = await compressImageToBase64(file);
-      const caption = `📷 Foto: ${file.name} (${tamanoKb} KB)`;
+      if (!previewBase64) {
+        showToast('No se pudo procesar la imagen seleccionada.', 'err');
+        return;
+      }
+      setPendingPhoto({
+        fileName: file.name || `foto_${Date.now()}.jpg`,
+        tamanoKb,
+        previewBase64,
+        caption: '',
+      });
+    } catch (_) {
+      showToast('Error al leer la foto.', 'err');
+    } finally {
+      if (cameraInputRef.current) cameraInputRef.current.value = '';
+      if (galleryInputRef.current) galleryInputRef.current.value = '';
+    }
+  };
+
+  // Paso 2: Confirmar y enviar la foto (tabla alerts con imagen visible en chat + categoría gps OpsDasai)
+  const handleConfirmSendPhoto = async () => {
+    if (!pendingPhoto) return;
+    setSendingPhoto(true);
+    try {
+      const dt = getChileDateTime();
+      const { fileName, tamanoKb, previewBase64, caption } = pendingPhoto;
+      const cleanCaption = caption.trim();
+      const displayText = cleanCaption ? `📷 ${cleanCaption}` : `📷 Foto: ${fileName} (${tamanoKb} KB)`;
 
       const photoDetalle = {
         origen: 'foto_conductor',
         motivo: `📷 Foto enviada por ${driverName} (${selectedPatente})`,
-        alerta: caption,
+        alerta: displayText,
         imagenBase64: previewBase64,
-        nombreArchivo: file.name,
+        nombreArchivo: fileName,
         tamanoKb,
         lat: currentCoords.lat,
         lng: currentCoords.lng,
@@ -1944,7 +1979,7 @@ export default function App() {
         fotoEntry: {
           fecha: dt.fecha,
           hora: dt.horaExacta,
-          nombre: file.name,
+          nombre: cleanCaption || fileName,
           tamanoKb,
           lat: currentCoords.lat,
           lng: currentCoords.lng,
@@ -1952,7 +1987,7 @@ export default function App() {
         },
         event: {
           tipo: 'foto',
-          detalle: `📷 Foto adjunta: ${file.name} (${tamanoKb} KB)`,
+          detalle: displayText,
           lat: currentCoords.lat,
           lng: currentCoords.lng,
         },
@@ -1963,16 +1998,16 @@ export default function App() {
         if (prev.some((m) => m.id === nextId)) return prev;
         return [
           ...prev,
-          { id: nextId, sender: 'driver', text: caption, time: dt.hora, imageUrl: previewBase64 },
+          { id: nextId, sender: 'driver', text: displayText, time: dt.hora, imageUrl: previewBase64 },
         ];
       });
 
-      showToast(`📷 Foto enviada al chat y guardada en GPS`, 'ok');
+      setPendingPhoto(null);
+      showToast('📷 Foto enviada al chat y guardada en GPS', 'ok');
     } catch (_) {
-      showToast('No se pudo reportar la foto.', 'err');
+      showToast('No se pudo enviar la foto. Revisa tu conexión.', 'err');
     } finally {
-      setSendingChat(false);
-      if (photoInputRef.current) photoInputRef.current.value = '';
+      setSendingPhoto(false);
     }
   };
 
@@ -2092,9 +2127,17 @@ export default function App() {
   // ========================== APP PRINCIPAL ESTILO WIATAG + PALETA LOGO DASAI ==========================
   return (
     <div className="h-[100dvh] w-full bg-[#F7F3FC] text-[#2B1055] flex flex-col font-sans overflow-hidden">
-      {/* Input oculto de cámara / galería */}
+      {/* Inputs ocultos separados: Cámara directa y Galería */}
       <input
-        ref={photoInputRef}
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handlePhotoSelected}
+        className="hidden"
+      />
+      <input
+        ref={galleryInputRef}
         type="file"
         accept="image/*"
         onChange={handlePhotoSelected}
@@ -2284,7 +2327,7 @@ export default function App() {
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() => photoInputRef.current?.click()}
+              onClick={() => setShowPhotoSourceSheet(true)}
               className="bg-white rounded-2xl p-4 shadow-[0_2px_12px_rgba(91,20,229,0.06)] border border-[#EAE0FA] text-left active:scale-[0.98] transition-transform flex flex-col gap-2.5"
             >
               <div className="w-10 h-10 rounded-full bg-[#2B1055] text-white flex items-center justify-center shadow-sm">
@@ -2362,7 +2405,7 @@ export default function App() {
           onOpenEstado={() => setShowEstadoSheet(true)}
           onOpenChat={() => setShowChatSheet(true)}
           onOpenVueltas={() => setShowVueltasSheet(true)}
-          onTriggerPhoto={() => photoInputRef.current?.click()}
+          onTriggerPhoto={() => setShowPhotoSourceSheet(true)}
           onSendLocationNow={handleSendLocationNow}
         />
       )}
@@ -2733,7 +2776,7 @@ export default function App() {
               <button
                 type="button"
                 disabled={sendingChat}
-                onClick={() => photoInputRef.current?.click()}
+                onClick={() => setShowPhotoSourceSheet(true)}
                 className="p-2.5 rounded-xl bg-[#F7F3FC] border border-[#DCCBF6] text-[#5B14E5] hover:bg-[#EFE5FC] disabled:opacity-50 shrink-0"
                 title="Adjuntar foto o imagen"
               >
@@ -2755,6 +2798,121 @@ export default function App() {
                 <Send className="w-4 h-4" />
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== HOJA: ELEGIR CÁMARA O GALERÍA ==================== */}
+      {showPhotoSourceSheet && (
+        <div
+          onClick={() => setShowPhotoSourceSheet(false)}
+          className="fixed inset-0 bg-[#1B0836]/60 backdrop-blur-xs z-[900] flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-md p-5 space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-[#EFE7FA]">
+              <h3 className="font-bold text-base text-[#2B1055]">Enviar foto o evidencia</h3>
+              <button
+                type="button"
+                onClick={() => setShowPhotoSourceSheet(false)}
+                className="p-1.5 rounded-full hover:bg-[#F7F3FC] text-[#6B548A]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="p-4 rounded-2xl bg-gradient-to-br from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] text-white font-bold text-xs flex flex-col items-center justify-center gap-2 shadow-lg shadow-[#A824C9]/25 active:scale-[0.98] transition-transform"
+              >
+                <span className="w-11 h-11 rounded-full bg-white/20 flex items-center justify-center">
+                  <Camera className="w-6 h-6" />
+                </span>
+                <span>Tomar foto</span>
+                <span className="text-[10px] font-normal text-white/85">Abrir cámara directo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => galleryInputRef.current?.click()}
+                className="p-4 rounded-2xl bg-[#F7F3FC] border-2 border-[#E2D4F8] text-[#2B1055] font-bold text-xs flex flex-col items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+              >
+                <span className="w-11 h-11 rounded-full bg-[#5B14E5]/10 text-[#5B14E5] flex items-center justify-center">
+                  <ImageIcon className="w-6 h-6" />
+                </span>
+                <span>Desde galería</span>
+                <span className="text-[10px] font-normal text-[#6B548A]">Elegir foto guardada</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: CONFIRMAR FOTO ANTES DE ENVIAR ==================== */}
+      {pendingPhoto && (
+        <div className="fixed inset-0 bg-[#1B0836]/75 backdrop-blur-sm z-[940] flex items-end sm:items-center justify-center p-3">
+          <div className="bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border border-[#EAE0FA] flex flex-col max-h-[92dvh]">
+            <div className="px-5 py-3.5 border-b border-[#EFE7FA] flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm text-[#2B1055]">¿Está bien esta foto para enviar?</h3>
+                <p className="text-[11px] text-[#6B548A]">Revisa la imagen antes de enviarla al chat y a central</p>
+              </div>
+              <button
+                type="button"
+                disabled={sendingPhoto}
+                onClick={() => setPendingPhoto(null)}
+                className="p-1.5 rounded-full hover:bg-[#F7F3FC] text-[#6B548A]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-3">
+              <div className="rounded-2xl overflow-hidden bg-[#1B0836] border border-[#E2D4F8] flex items-center justify-center">
+                <img
+                  src={pendingPhoto.previewBase64}
+                  alt="Vista previa antes de enviar"
+                  className="max-h-[46dvh] w-full object-contain"
+                />
+              </div>
+
+              <input
+                type="text"
+                maxLength={140}
+                value={pendingPhoto.caption}
+                onChange={(e) => setPendingPhoto({ ...pendingPhoto, caption: e.target.value })}
+                placeholder="Agregar comentario (opcional, ej: Entrega realizada)..."
+                className="w-full bg-[#F7F3FC] border border-[#E2D4F8] rounded-xl px-3.5 py-2.5 text-xs text-[#2B1055] focus:border-[#A824C9] focus:bg-white focus:outline-none"
+              />
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={sendingPhoto}
+                  onClick={() => {
+                    setPendingPhoto(null);
+                    setShowPhotoSourceSheet(true);
+                  }}
+                  className="py-3 rounded-2xl bg-[#F7F3FC] border border-[#DCCBF6] text-[#5B14E5] font-bold text-xs active:scale-[0.98]"
+                >
+                  Tomar / Elegir otra
+                </button>
+
+                <button
+                  type="button"
+                  disabled={sendingPhoto}
+                  onClick={handleConfirmSendPhoto}
+                  className="py-3 rounded-2xl bg-gradient-to-r from-[#5B14E5] via-[#A824C9] to-[#FF4FA3] hover:opacity-95 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-[#A824C9]/30 active:scale-[0.98]"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>{sendingPhoto ? 'Enviando...' : 'Sí, enviar foto'}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
